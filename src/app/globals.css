@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-brand-red: #E50914;
+  --color-brand-red-dark: #B80000;
+  --color-brand-black: #101114;
+  --color-brand-white: #FFFFFF;
+  --color-brand-gray: #F5F5F5;
+  --color-brand-border: #E4E4E7;
+  --color-brand-whatsapp: #25D366;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-barlow-condensed), ui-sans-serif, system-ui, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: #FFFFFF;
+  color: #101114;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Splash animation: right -> center -> left, total <= 700ms */
+@keyframes anlSplashSweep {
+  0% {
+    opacity: 0;
+    transform: translateX(48px) scale(0.96);
+  }
+  28% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  72% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-48px) scale(0.96);
+  }
+}
+
+@keyframes anlSplashOverlay {
+  0% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.anl-splash-overlay {
+  animation: anlSplashOverlay 660ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.anl-splash-logo {
+  animation: anlSplashSweep 660ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .anl-splash-overlay,
+  .anl-splash-logo {
+    animation: none !important;
+  }
+}
