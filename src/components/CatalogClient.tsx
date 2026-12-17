@@ -42,7 +42,7 @@ export function CatalogClient() {
     [db.products]
   );
 
-  // Sync URL ?kategori=slug or ?marka=slug
+  // Sync URL ?kategori=slug, ?marka=slug, or ?ara=query
   useEffect(() => {
     const katSlug = searchParams.get("kategori");
     if (katSlug) {
@@ -53,6 +53,10 @@ export function CatalogClient() {
     if (markaSlug) {
       const br = publishedBrands.find((b) => b.slug === markaSlug);
       if (br) setBrandId(br.id);
+    }
+    const ara = searchParams.get("ara");
+    if (ara) {
+      setNameQuery(ara);
     }
   }, [searchParams, publishedCategories, publishedBrands]);
 

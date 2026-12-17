@@ -334,21 +334,6 @@ export function SmartPartFinder() {
                   </div>
                 )}
 
-                {/* Quick Filter Chips */}
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold text-zinc-400">Hızlı Seçim:</span>
-                  {quickPresets.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => handleQuickPreset(preset.bId, preset.cId)}
-                      className="rounded-full border border-[#E4E4E7] bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-600 transition hover:border-[#E50914] hover:bg-[#E50914]/5 hover:text-[#E50914]"
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-
                 {validationError && (
                   <div
                     role="alert"

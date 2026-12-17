@@ -14,3 +14,4 @@ out/
 !.dev.vars.example
 
 !.env.example
+.vercel

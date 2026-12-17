@@ -183,26 +183,10 @@ export function HeroSlider() {
 
                     <Link
                       href="/parca-talebi"
-                      className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-5 py-3.5 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/40 hover:bg-white/15"
+                      className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-5 py-3.5 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/45 hover:bg-white/15"
                     >
                       Parça Talebi
                     </Link>
-                  </div>
-
-                  {/* Quick Feature Pills inside Hero */}
-                  <div className="mt-6 flex flex-wrap items-center gap-4 text-[12px] font-medium text-zinc-300">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Truck className="h-3.5 w-3.5 text-[#E50914]" />
-                      8 Ağır Vasıta Markası
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <ShieldCheck className="h-3.5 w-3.5 text-[#E50914]" />
-                      OEM &amp; Şasi ile Teyit
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5 text-[#25D366]" />
-                      Hızlı WhatsApp Desteği
-                    </span>
                   </div>
                 </div>
               </div>
