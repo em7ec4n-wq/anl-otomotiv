@@ -484,7 +484,7 @@ export const DEFAULT_DATABASE: SiteDatabase = {
     keywords:
       "ANL Otomotiv, ağır vasıta yedek parça, tır yedek parça, kamyon yedek parça, çekici yedek parça, Ford Trucks, Mercedes-Benz, Volvo Trucks, Scania, MAN, DAF, Renault Trucks, Iveco",
     ogImage: "/images/anl/02-slider/01-filo-desktop.webp",
-    siteUrl: "https://anl-otomotiv.onizlememerkezi.com",
+    siteUrl: "https://anlotomotivyedekparca.com",
   },
   general: {
     brandName: "ANL Otomotiv",
