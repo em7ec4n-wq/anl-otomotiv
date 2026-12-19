@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
-import { DEFAULT_DATABASE } from "@/lib/default-data";
+import { getServerSiteDatabase } from "@/lib/server-store";
 import { ProductDetailClient } from "@/components/ProductDetailClient";
 
-export function generateStaticParams() {
-  return DEFAULT_DATABASE.products.map((p) => ({ slug: p.slug }));
-}
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({
   params,
@@ -12,11 +10,12 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const product = DEFAULT_DATABASE.products.find((p) => p.slug === slug);
+  const db = await getServerSiteDatabase();
+  const product = db.products.find((p) => p.slug === slug);
   if (!product) {
     return { title: "Ürün Bulunamadı" };
   }
-  const brand = DEFAULT_DATABASE.brands.find((b) => b.id === product.brandId)?.name ?? "";
+  const brand = db.brands.find((b) => b.id === product.brandId)?.name ?? "";
   return {
     title: `${product.name}${brand ? ` — ${brand}` : ""}`,
     description: product.description,

@@ -30,7 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { useSiteData } from "@/components/SiteDataProvider";
-import { slugifyTr } from "@/lib/db";
+import { AuthExpiredError, slugifyTr, uploadImageToServer } from "@/lib/db";
 import { downloadProductTemplateCsv, parseBulkProductsFile } from "@/lib/bulk-import";
 import type { Brand, Category, FaqItem, HeroSlide, Product, VehicleModel } from "@/lib/types";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
@@ -49,10 +49,6 @@ type AdminTab =
   | "seo"
   | "settings";
 
-const SESSION_AUTH_KEY = "anl_admin_auth_v1";
-const ADMIN_USER = "admin";
-const ADMIN_PASS_DEFAULT = "Anl2026!";
-
 const NAV_ITEMS: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "overview", label: "Genel Bakış", icon: LayoutDashboard },
   { id: "products", label: "Ürünler", icon: Package },
@@ -69,60 +65,113 @@ const NAV_ITEMS: { id: AdminTab; label: string; icon: React.ComponentType<{ clas
 ];
 
 export function AdminClient() {
-  const { db, updateDb, replaceDb, resetDb } = useSiteData();
+  const { db, refreshDb, updateDb, replaceDb, resetDb } = useSiteData();
 
   const [authed, setAuthed] = useState(false);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; variant: "success" | "error" } | null>(null);
 
   useEffect(() => {
-    try {
-      const raw = window.sessionStorage.getItem(SESSION_AUTH_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { exp: number };
-        if (parsed.exp > Date.now()) setAuthed(true);
-      }
-    } catch {
-      // Ignore
-    }
+    let active = true;
+    fetch("/api/admin/session/", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { authenticated: false }))
+      .then((data: { authenticated?: boolean }) => {
+        if (active) {
+          setAuthed(Boolean(data.authenticated));
+          setAuthChecking(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAuthed(false);
+          setAuthChecking(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(null), 3000);
+  const showToast = (msg: string, variant: "success" | "error" = "success") => {
+    setToast({ msg, variant });
+    window.setTimeout(() => setToast(null), 3500);
   };
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (username.trim() === ADMIN_USER && password === ADMIN_PASS_DEFAULT) {
-      try {
-        window.sessionStorage.setItem(
-          SESSION_AUTH_KEY,
-          JSON.stringify({ exp: Date.now() + 1000 * 60 * 60 * 12 })
-        );
-      } catch {
-        // Ignore
+  const handleAuthError = (err: unknown) => {
+    if (err instanceof AuthExpiredError) {
+      setAuthed(false);
+      setLoginError(err.message);
+      showToast(err.message, "error");
+      return true;
+    }
+    return false;
+  };
+
+  const safeUpdateDb = async (updater: (prev: typeof db) => typeof db): Promise<boolean> => {
+    setSaving(true);
+    try {
+      await updateDb(updater);
+      return true;
+    } catch (err) {
+      if (!handleAuthError(err)) {
+        const msg = err instanceof Error ? err.message : "Değişiklikler sunucuya kaydedilemedi.";
+        showToast(msg, "error");
       }
-      setAuthed(true);
-      setLoginError("");
-    } else {
-      setLoginError("Kullanıcı adı veya şifre hatalı.");
+      return false;
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleLogout = () => {
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginSubmitting(true);
+    setLoginError("");
     try {
-      window.sessionStorage.removeItem(SESSION_AUTH_KEY);
+      const res = await fetch("/api/admin/login/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setLoginError(data.error || "Kullanıcı adı veya şifre hatalı.");
+        return;
+      }
+      setAuthed(true);
+      setPassword("");
+      await refreshDb();
+    } catch {
+      setLoginError("Sunucuya bağlanılamadı. Lütfen tekrar deneyin.");
+    } finally {
+      setLoginSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/admin/logout/", { method: "POST" });
     } catch {
       // Ignore
     }
     setAuthed(false);
     setPassword("");
   };
+
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#101114] px-4 py-12 text-sm font-semibold text-zinc-300">
+        Oturum kontrol ediliyor...
+      </div>
+    );
+  }
 
   if (!authed) {
     return (
@@ -181,10 +230,11 @@ export function AdminClient() {
 
             <button
               type="submit"
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#E50914] text-sm font-bold text-white transition hover:bg-[#B80000]"
+              disabled={loginSubmitting}
+              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#E50914] text-sm font-bold text-white transition hover:bg-[#B80000] disabled:opacity-60"
             >
               <Lock className="h-4 w-4" />
-              Giriş Yap
+              {loginSubmitting ? "Giriş Yapılıyor..." : "Giriş Yap"}
             </button>
           </form>
 
@@ -192,7 +242,7 @@ export function AdminClient() {
             <Link href="/" className="font-semibold text-[#101114] hover:text-[#E50914]">
               ← Siteye Dön
             </Link>
-            <span>Varsayılan: admin / Anl2026!</span>
+            <span>Güvenli Sunucu Oturumu</span>
           </div>
         </div>
       </div>
@@ -203,9 +253,18 @@ export function AdminClient() {
     <div className="flex min-h-screen bg-[#F5F5F5] text-[#101114]">
       {/* Toast */}
       {toast && (
-        <div className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl bg-[#101114] px-4 py-3 text-sm font-semibold text-white shadow-xl">
-          <Check className="h-4 w-4 text-[#25D366]" />
-          {toast}
+        <div
+          role={toast.variant === "error" ? "alert" : "status"}
+          className={`fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-xl ${
+            toast.variant === "error" ? "bg-[#B80000]" : "bg-[#101114]"
+          }`}
+        >
+          {toast.variant === "error" ? (
+            <X className="h-4 w-4 text-white" />
+          ) : (
+            <Check className="h-4 w-4 text-[#25D366]" />
+          )}
+          {toast.msg}
         </div>
       )}
 
@@ -338,8 +397,14 @@ export function AdminClient() {
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="hidden rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 sm:inline-flex">
-              Veritabanı Aktif (IndexedDB)
+            <span
+              className={`hidden rounded-full px-3 py-1 text-xs font-semibold sm:inline-flex ${
+                saving
+                  ? "bg-amber-50 text-amber-700"
+                  : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
+              {saving ? "Canlıya kaydediliyor..." : "Canlı Veritabanı Bağlı"}
             </span>
             <Link
               href="/"
@@ -368,64 +433,84 @@ export function AdminClient() {
                 showToast("Veritabanı yedeği indirildi.");
               }}
               onImportJson={async (file) => {
+                setSaving(true);
                 try {
                   const text = await file.text();
                   const parsed = JSON.parse(text);
                   await replaceDb(parsed);
-                  showToast("Veritabanı yedeği geri yüklendi.");
-                } catch {
-                  showToast("Geçersiz JSON yedek dosyası.");
+                  showToast("Veritabanı yedeği canlıya geri yüklendi.");
+                } catch (err) {
+                  if (!handleAuthError(err)) {
+                    showToast(
+                      err instanceof Error ? err.message : "Geçersiz JSON yedek dosyası.",
+                      "error"
+                    );
+                  }
+                } finally {
+                  setSaving(false);
                 }
               }}
               onReset={async () => {
-                await resetDb();
-                showToast("Varsayılan başlangıç verileri geri yüklendi.");
+                setSaving(true);
+                try {
+                  await resetDb();
+                  showToast("Varsayılan başlangıç verileri canlıda geri yüklendi.");
+                } catch (err) {
+                  if (!handleAuthError(err)) {
+                    showToast(
+                      err instanceof Error ? err.message : "Sıfırlama başarısız oldu.",
+                      "error"
+                    );
+                  }
+                } finally {
+                  setSaving(false);
+                }
               }}
             />
           )}
 
           {activeTab === "products" && (
-            <ProductsPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <ProductsPanel db={db} saveDb={safeUpdateDb} showToast={showToast} onAuthError={handleAuthError} />
           )}
 
           {activeTab === "brands" && (
-            <BrandsPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <BrandsPanel db={db} saveDb={safeUpdateDb} showToast={showToast} />
           )}
 
           {activeTab === "models" && (
-            <ModelsPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <ModelsPanel db={db} saveDb={safeUpdateDb} showToast={showToast} />
           )}
 
           {activeTab === "categories" && (
-            <CategoriesPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <CategoriesPanel db={db} saveDb={safeUpdateDb} showToast={showToast} />
           )}
 
           {activeTab === "sliders" && (
-            <SlidersPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <SlidersPanel db={db} saveDb={safeUpdateDb} showToast={showToast} />
           )}
 
           {activeTab === "media" && (
-            <MediaPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <MediaPanel db={db} saveDb={safeUpdateDb} showToast={showToast} onAuthError={handleAuthError} />
           )}
 
           {activeTab === "contact" && (
-            <ContactSettingsPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <ContactSettingsPanel db={db} saveDb={safeUpdateDb} showToast={showToast} />
           )}
 
           {activeTab === "whatsapp" && (
-            <WhatsAppSettingsPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <WhatsAppSettingsPanel db={db} saveDb={safeUpdateDb} showToast={showToast} />
           )}
 
           {activeTab === "faqs" && (
-            <FaqsPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <FaqsPanel db={db} saveDb={safeUpdateDb} showToast={showToast} />
           )}
 
           {activeTab === "seo" && (
-            <SeoSettingsPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <SeoSettingsPanel db={db} saveDb={safeUpdateDb} showToast={showToast} />
           )}
 
           {activeTab === "settings" && (
-            <GeneralSettingsPanel db={db} updateDb={updateDb} showToast={showToast} />
+            <GeneralSettingsPanel db={db} saveDb={safeUpdateDb} showToast={showToast} />
           )}
         </main>
       </div>
@@ -536,14 +621,19 @@ function OverviewPanel({
 }
 
 /* ==================== 2. PRODUCTS + BULK EXCEL/CSV ==================== */
+type SaveDbFn = (updater: (prev: ReturnType<typeof useSiteData>["db"]) => ReturnType<typeof useSiteData>["db"]) => Promise<boolean>;
+type ToastFn = (msg: string, variant?: "success" | "error") => void;
+
 function ProductsPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
+  onAuthError,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
+  onAuthError: (err: unknown) => boolean;
 }) {
   const emptyProduct = (): Product => ({
     id: `prod-${Date.now()}`,
@@ -586,7 +676,7 @@ function ProductsPanel({
       updatedAt: new Date().toISOString(),
     };
 
-    await updateDb((prev) => {
+    const ok = await saveDb((prev) => {
       const exists = prev.products.some((p) => p.id === nextItem.id);
       return {
         ...prev,
@@ -595,36 +685,44 @@ function ProductsPanel({
           : [nextItem, ...prev.products],
       };
     });
-    setEditing(null);
-    showToast("Ürün kaydedildi.");
+    if (ok) {
+      setEditing(null);
+      showToast("Ürün canlıya kaydedildi.");
+    }
   };
 
   const handleBulkUpload = async (file: File) => {
     try {
       const res = await parseBulkProductsFile(file, db.brands, db.models, db.categories);
       if (res.products.length > 0) {
-        await updateDb((prev) => ({
+        const ok = await saveDb((prev) => ({
           ...prev,
           products: [...res.products, ...prev.products],
         }));
+        if (!ok) return;
       }
       setImportFeedback(
         `${res.products.length} ürün eklendi${res.skipped ? `, ${res.skipped} satır atlandı` : ""}.`
       );
-      showToast(`${res.products.length} ürün toplu olarak içe aktarıldı.`);
+      showToast(`${res.products.length} ürün toplu olarak canlıya aktarıldı.`);
     } catch {
       setImportFeedback("Dosya okunamadı. Lütfen geçerli bir .xlsx veya .csv dosyası yükleyin.");
     }
   };
 
-  const handleImageFile = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string" && editing) {
-        setEditing({ ...editing, images: [...editing.images, reader.result] });
+  const handleImageFile = async (file: File) => {
+    if (!editing) return;
+    try {
+      const uploaded = await uploadImageToServer(file);
+      setEditing((prev) =>
+        prev ? { ...prev, images: [...prev.images, uploaded.url] } : prev
+      );
+      showToast("Görsel sunucuya yüklendi.");
+    } catch (err) {
+      if (!onAuthError(err)) {
+        showToast(err instanceof Error ? err.message : "Görsel yüklenemedi.", "error");
       }
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   return (
@@ -1005,11 +1103,11 @@ function ProductsPanel({
                       <button
                         type="button"
                         onClick={async () => {
-                          await updateDb((prev) => ({
+                          const ok = await saveDb((prev) => ({
                             ...prev,
                             products: prev.products.filter((x) => x.id !== p.id),
                           }));
-                          showToast("Ürün silindi.");
+                          if (ok) showToast("Ürün silindi.");
                         }}
                         className="rounded-lg border border-red-200 p-1.5 text-[#B80000] hover:bg-red-50"
                         aria-label="Sil"
@@ -1031,12 +1129,12 @@ function ProductsPanel({
 /* ==================== 3. BRANDS ==================== */
 function BrandsPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
 }) {
   const [name, setName] = useState("");
   const [image, setImage] = useState("/images/anl/03-markalar/ford-trucks.webp");
@@ -1054,10 +1152,12 @@ function BrandsPanel({
       order: db.brands.length + 1,
       status: "published",
     };
-    await updateDb((prev) => ({ ...prev, brands: [...prev.brands, item] }));
-    setName("");
-    setDescription("");
-    showToast("Marka eklendi.");
+    const ok = await saveDb((prev) => ({ ...prev, brands: [...prev.brands, item] }));
+    if (ok) {
+      setName("");
+      setDescription("");
+      showToast("Marka canlıya eklendi.");
+    }
   };
 
   return (
@@ -1117,11 +1217,11 @@ function BrandsPanel({
             <button
               type="button"
               onClick={async () => {
-                await updateDb((prev) => ({
+                const ok = await saveDb((prev) => ({
                   ...prev,
                   brands: prev.brands.filter((x) => x.id !== b.id),
                 }));
-                showToast("Marka silindi.");
+                if (ok) showToast("Marka silindi.");
               }}
               className="rounded-lg p-1.5 text-[#B80000] hover:bg-red-50"
             >
@@ -1137,12 +1237,12 @@ function BrandsPanel({
 /* ==================== 4. MODELS ==================== */
 function ModelsPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
 }) {
   const [brandId, setBrandId] = useState(db.brands[0]?.id ?? "");
   const [name, setName] = useState("");
@@ -1157,9 +1257,11 @@ function ModelsPanel({
       slug: slugifyTr(name),
       status: "published",
     };
-    await updateDb((prev) => ({ ...prev, models: [...prev.models, item] }));
-    setName("");
-    showToast("Araç modeli eklendi.");
+    const ok = await saveDb((prev) => ({ ...prev, models: [...prev.models, item] }));
+    if (ok) {
+      setName("");
+      showToast("Araç modeli canlıya eklendi.");
+    }
   };
 
   return (
@@ -1212,11 +1314,11 @@ function ModelsPanel({
                     <button
                       type="button"
                       onClick={async () => {
-                        await updateDb((prev) => ({
+                        const ok = await saveDb((prev) => ({
                           ...prev,
                           models: prev.models.filter((x) => x.id !== m.id),
                         }));
-                        showToast("Model silindi.");
+                        if (ok) showToast("Model silindi.");
                       }}
                       className="text-zinc-400 hover:text-[#E50914]"
                     >
@@ -1236,12 +1338,12 @@ function ModelsPanel({
 /* ==================== 5. CATEGORIES ==================== */
 function CategoriesPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
 }) {
   const [name, setName] = useState("");
   const [image, setImage] = useState("/images/anl/04-kategoriler/fren-sistemi.webp");
@@ -1259,9 +1361,11 @@ function CategoriesPanel({
       order: db.categories.length + 1,
       status: "published",
     };
-    await updateDb((prev) => ({ ...prev, categories: [...prev.categories, item] }));
-    setName("");
-    showToast("Kategori eklendi.");
+    const ok = await saveDb((prev) => ({ ...prev, categories: [...prev.categories, item] }));
+    if (ok) {
+      setName("");
+      showToast("Kategori canlıya eklendi.");
+    }
   };
 
   return (
@@ -1307,13 +1411,13 @@ function CategoriesPanel({
                 <button
                   type="button"
                   onClick={async () => {
-                    await updateDb((prev) => ({
+                    const ok = await saveDb((prev) => ({
                       ...prev,
                       categories: prev.categories.map((x) =>
                         x.id === c.id ? { ...x, featured: !x.featured } : x
                       ),
                     }));
-                    showToast("Kategori güncellendi.");
+                    if (ok) showToast("Kategori canlıda güncellendi.");
                   }}
                   className={`mt-0.5 rounded px-2 py-0.5 text-[10px] font-bold ${
                     c.featured ? "bg-[#E50914]/10 text-[#E50914]" : "bg-zinc-100 text-zinc-500"
@@ -1326,11 +1430,11 @@ function CategoriesPanel({
             <button
               type="button"
               onClick={async () => {
-                await updateDb((prev) => ({
+                const ok = await saveDb((prev) => ({
                   ...prev,
                   categories: prev.categories.filter((x) => x.id !== c.id),
                 }));
-                showToast("Kategori silindi.");
+                if (ok) showToast("Kategori silindi.");
               }}
               className="rounded-lg p-1.5 text-[#B80000] hover:bg-red-50"
             >
@@ -1346,20 +1450,20 @@ function CategoriesPanel({
 /* ==================== 6. SLIDERS ==================== */
 function SlidersPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
 }) {
   const [slides, setSlides] = useState<HeroSlide[]>(db.slides);
 
   useEffect(() => setSlides(db.slides), [db.slides]);
 
   const saveAll = async () => {
-    await updateDb((prev) => ({ ...prev, slides }));
-    showToast("Slider ayarları kaydedildi.");
+    const ok = await saveDb((prev) => ({ ...prev, slides }));
+    if (ok) showToast("Slider ayarları canlıya kaydedildi.");
   };
 
   return (
@@ -1449,35 +1553,37 @@ function SlidersPanel({
 /* ==================== 7. MEDIA LIBRARY ==================== */
 function MediaPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
+  onAuthError,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
+  onAuthError: (err: unknown) => boolean;
 }) {
-  const handleUpload = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = async () => {
-      if (typeof reader.result === "string") {
-        const url = reader.result;
-        await updateDb((prev) => ({
-          ...prev,
-          media: [
-            {
-              id: `media-${Date.now()}`,
-              name: file.name,
-              url,
-              category: "uploaded",
-              createdAt: new Date().toISOString(),
-            },
-            ...prev.media,
-          ],
-        }));
-        showToast("Görsel medya kütüphanesine eklendi.");
+  const handleUpload = async (file: File) => {
+    try {
+      const uploaded = await uploadImageToServer(file);
+      const ok = await saveDb((prev) => ({
+        ...prev,
+        media: [
+          {
+            id: `media-${Date.now()}`,
+            name: uploaded.name,
+            url: uploaded.url,
+            category: "uploaded",
+            createdAt: new Date().toISOString(),
+          },
+          ...prev.media,
+        ],
+      }));
+      if (ok) showToast("Görsel sunucuya ve medya kütüphanesine eklendi.");
+    } catch (err) {
+      if (!onAuthError(err)) {
+        showToast(err instanceof Error ? err.message : "Görsel yüklenemedi.", "error");
       }
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   return (
@@ -1527,11 +1633,11 @@ function MediaPanel({
                   <button
                     type="button"
                     onClick={async () => {
-                      await updateDb((prev) => ({
+                      const ok = await saveDb((prev) => ({
                         ...prev,
                         media: prev.media.filter((x) => x.id !== m.id),
                       }));
-                      showToast("Görsel silindi.");
+                      if (ok) showToast("Görsel silindi.");
                     }}
                     className="text-[#B80000]"
                   >
@@ -1550,20 +1656,20 @@ function MediaPanel({
 /* ==================== 8. CONTACT SETTINGS ==================== */
 function ContactSettingsPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
 }) {
   const [form, setForm] = useState(db.contact);
   useEffect(() => setForm(db.contact), [db.contact]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateDb((prev) => ({ ...prev, contact: form }));
-    showToast("İletişim bilgileri kaydedildi.");
+    const ok = await saveDb((prev) => ({ ...prev, contact: form }));
+    if (ok) showToast("İletişim bilgileri canlıya kaydedildi.");
   };
 
   return (
@@ -1649,12 +1755,12 @@ function ContactSettingsPanel({
 /* ==================== 9. WHATSAPP SETTINGS ==================== */
 function WhatsAppSettingsPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
 }) {
   const [form, setForm] = useState(db.whatsapp);
   useEffect(() => setForm(db.whatsapp), [db.whatsapp]);
@@ -1663,8 +1769,8 @@ function WhatsAppSettingsPanel({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateDb((prev) => ({ ...prev, whatsapp: form }));
-    showToast("WhatsApp ayarları kaydedildi.");
+    const ok = await saveDb((prev) => ({ ...prev, whatsapp: form }));
+    if (ok) showToast("WhatsApp ayarları canlıya kaydedildi.");
   };
 
   return (
@@ -1739,12 +1845,12 @@ function WhatsAppSettingsPanel({
 /* ==================== 10. FAQS ==================== */
 function FaqsPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
 }) {
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
@@ -1759,10 +1865,12 @@ function FaqsPanel({
       order: db.faqs.length + 1,
       status: "published",
     };
-    await updateDb((prev) => ({ ...prev, faqs: [...prev.faqs, item] }));
-    setQuestion("");
-    setAnswer("");
-    showToast("Soru eklendi.");
+    const ok = await saveDb((prev) => ({ ...prev, faqs: [...prev.faqs, item] }));
+    if (ok) {
+      setQuestion("");
+      setAnswer("");
+      showToast("Soru canlıya eklendi.");
+    }
   };
 
   return (
@@ -1809,11 +1917,11 @@ function FaqsPanel({
             <button
               type="button"
               onClick={async () => {
-                await updateDb((prev) => ({
+                const ok = await saveDb((prev) => ({
                   ...prev,
                   faqs: prev.faqs.filter((x) => x.id !== f.id),
                 }));
-                showToast("Soru silindi.");
+                if (ok) showToast("Soru silindi.");
               }}
               className="rounded-lg p-1.5 text-[#B80000] hover:bg-red-50"
             >
@@ -1829,20 +1937,20 @@ function FaqsPanel({
 /* ==================== 11. SEO SETTINGS ==================== */
 function SeoSettingsPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
 }) {
   const [form, setForm] = useState(db.seo);
   useEffect(() => setForm(db.seo), [db.seo]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateDb((prev) => ({ ...prev, seo: form }));
-    showToast("SEO ayarları kaydedildi.");
+    const ok = await saveDb((prev) => ({ ...prev, seo: form }));
+    if (ok) showToast("SEO ayarları canlıya kaydedildi.");
   };
 
   return (
@@ -1900,20 +2008,20 @@ function SeoSettingsPanel({
 /* ==================== 12. GENERAL SITE SETTINGS ==================== */
 function GeneralSettingsPanel({
   db,
-  updateDb,
+  saveDb,
   showToast,
 }: {
   db: ReturnType<typeof useSiteData>["db"];
-  updateDb: ReturnType<typeof useSiteData>["updateDb"];
-  showToast: (msg: string) => void;
+  saveDb: SaveDbFn;
+  showToast: ToastFn;
 }) {
   const [form, setForm] = useState(db.general);
   useEffect(() => setForm(db.general), [db.general]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateDb((prev) => ({ ...prev, general: form }));
-    showToast("Site ayarları kaydedildi.");
+    const ok = await saveDb((prev) => ({ ...prev, general: form }));
+    if (ok) showToast("Site ayarları canlıya kaydedildi.");
   };
 
   return (

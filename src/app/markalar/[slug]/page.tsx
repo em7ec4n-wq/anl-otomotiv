@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
-import { DEFAULT_DATABASE } from "@/lib/default-data";
+import { getServerSiteDatabase } from "@/lib/server-store";
 import { BrandDetailClient } from "@/components/BrandDetailClient";
 
-export function generateStaticParams() {
-  return DEFAULT_DATABASE.brands.map((brand) => ({ slug: brand.slug }));
-}
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({
   params,
@@ -12,7 +10,8 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const brand = DEFAULT_DATABASE.brands.find((b) => b.slug === slug);
+  const db = await getServerSiteDatabase();
+  const brand = db.brands.find((b) => b.slug === slug);
   if (!brand) {
     return { title: "Marka Bulunamadı" };
   }

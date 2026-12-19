@@ -1,16 +1,17 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, MessageCircle, Settings, X } from "lucide-react";
 import Link from "next/link";
 import { DEFAULT_DATABASE } from "@/lib/default-data";
-import { loadSiteDatabase, resetSiteDatabase, saveSiteDatabase } from "@/lib/db";
+import { fetchSiteDatabase, resetSiteDatabase, saveSiteDatabase } from "@/lib/db";
 import type { SiteDatabase } from "@/lib/types";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
 
 interface SiteDataContextValue {
   db: SiteDatabase;
   hydrated: boolean;
+  refreshDb: () => Promise<void>;
   updateDb: (updater: (prev: SiteDatabase) => SiteDatabase) => Promise<void>;
   replaceDb: (next: SiteDatabase) => Promise<void>;
   resetDb: () => Promise<void>;
@@ -20,48 +21,73 @@ interface SiteDataContextValue {
 const SiteDataContext = createContext<SiteDataContextValue>({
   db: DEFAULT_DATABASE,
   hydrated: false,
+  refreshDb: async () => {},
   updateDb: async () => {},
   replaceDb: async () => {},
   resetDb: async () => {},
   openWhatsApp: () => {},
 });
 
-export function SiteDataProvider({ children }: { children: React.ReactNode }) {
-  const [db, setDb] = useState<SiteDatabase>(DEFAULT_DATABASE);
-  const [hydrated, setHydrated] = useState(false);
+export function SiteDataProvider({
+  children,
+  initialData,
+}: {
+  children: React.ReactNode;
+  initialData?: SiteDatabase;
+}) {
+  const [db, setDb] = useState<SiteDatabase>(initialData ?? DEFAULT_DATABASE);
+  const dbRef = useRef<SiteDatabase>(initialData ?? DEFAULT_DATABASE);
+  const [hydrated, setHydrated] = useState(Boolean(initialData));
   const [pendingMessage, setPendingMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const commitLocal = useCallback((next: SiteDatabase) => {
+    dbRef.current = next;
+    setDb(next);
+  }, []);
+
+  const refreshDb = useCallback(async () => {
+    try {
+      const fresh = await fetchSiteDatabase();
+      commitLocal(fresh);
+      setHydrated(true);
+    } catch {
+      // Keep current data on transient network failure
+      setHydrated(true);
+    }
+  }, [commitLocal]);
+
   useEffect(() => {
-    let active = true;
-    loadSiteDatabase().then((loaded) => {
-      if (active) {
-        setDb(loaded);
-        setHydrated(true);
-      }
-    });
-    return () => {
-      active = false;
+    // Always sync fresh from server when tab opens or returns from bfcache
+    void refreshDb();
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) void refreshDb();
     };
-  }, []);
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [refreshDb]);
 
-  const replaceDb = useCallback(async (next: SiteDatabase) => {
-    const saved = await saveSiteDatabase(next);
-    setDb(saved);
-  }, []);
+  const replaceDb = useCallback(
+    async (next: SiteDatabase) => {
+      const saved = await saveSiteDatabase(next);
+      commitLocal(saved);
+    },
+    [commitLocal]
+  );
 
-  const updateDb = useCallback(async (updater: (prev: SiteDatabase) => SiteDatabase) => {
-    setDb((prev) => {
-      const next = updater(prev);
-      void saveSiteDatabase(next);
-      return next;
-    });
-  }, []);
+  const updateDb = useCallback(
+    async (updater: (prev: SiteDatabase) => SiteDatabase) => {
+      const next = updater(dbRef.current);
+      const saved = await saveSiteDatabase(next);
+      commitLocal(saved);
+    },
+    [commitLocal]
+  );
 
   const resetDb = useCallback(async () => {
     const fresh = await resetSiteDatabase();
-    setDb(fresh);
-  }, []);
+    commitLocal(fresh);
+  }, [commitLocal]);
 
   const openWhatsApp = useCallback(
     (customMessage?: string) => {
@@ -89,7 +115,9 @@ export function SiteDataProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <SiteDataContext.Provider value={{ db, hydrated, updateDb, replaceDb, resetDb, openWhatsApp }}>
+    <SiteDataContext.Provider
+      value={{ db, hydrated, refreshDb, updateDb, replaceDb, resetDb, openWhatsApp }}
+    >
       {children}
 
       {pendingMessage !== null && (

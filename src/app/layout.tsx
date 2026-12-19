@@ -6,7 +6,10 @@ import { SplashLoader } from "@/components/SplashLoader";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
-import { DEFAULT_DATABASE } from "@/lib/default-data";
+import { getServerSiteDatabase } from "@/lib/server-store";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 const barlowCondensed = Barlow_Condensed({
   subsets: ["latin", "latin-ext"],
@@ -22,52 +25,67 @@ const inter = Inter({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  metadataBase: new URL(DEFAULT_DATABASE.seo.siteUrl),
-  title: {
-    default: DEFAULT_DATABASE.seo.siteTitle,
-    template: "%s | ANL Otomotiv",
-  },
-  description: DEFAULT_DATABASE.seo.siteDescription,
-  keywords: DEFAULT_DATABASE.seo.keywords,
-  icons: {
-    icon: [
-      { url: "/favicon.png", sizes: "64x64", type: "image/png" },
-      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
-    ],
-    apple: "/icon-512.png",
-  },
-  openGraph: {
-    type: "website",
-    locale: "tr_TR",
-    url: DEFAULT_DATABASE.seo.siteUrl,
-    siteName: "ANL Otomotiv",
-    title: DEFAULT_DATABASE.seo.siteTitle,
-    description: DEFAULT_DATABASE.seo.siteDescription,
-    images: [
-      {
-        url: DEFAULT_DATABASE.seo.ogImage,
-        width: 1400,
-        height: 467,
-        alt: "ANL Otomotiv Ağır Vasıta Yedek Parça",
-      },
-    ],
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const db = await getServerSiteDatabase();
+  const baseUrl = (() => {
+    try {
+      return new URL(db.seo.siteUrl || "https://anlotomotivyedekparca.com");
+    } catch {
+      return new URL("https://anlotomotivyedekparca.com");
+    }
+  })();
 
-export default function RootLayout({
+  return {
+    metadataBase: baseUrl,
+    title: {
+      default: db.seo.siteTitle,
+      template: `%s | ${db.general.brandName || "ANL Otomotiv"}`,
+    },
+    description: db.seo.siteDescription,
+    keywords: db.seo.keywords,
+    icons: {
+      icon: [
+        { url: "/favicon.png", sizes: "64x64", type: "image/png" },
+        { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      ],
+      apple: "/icon-512.png",
+    },
+    openGraph: {
+      type: "website",
+      locale: "tr_TR",
+      url: baseUrl.toString(),
+      siteName: db.general.brandName || "ANL Otomotiv",
+      title: db.seo.siteTitle,
+      description: db.seo.siteDescription,
+      images: [
+        {
+          url: db.seo.ogImage,
+          width: 1400,
+          height: 467,
+          alt: `${db.general.brandName || "ANL Otomotiv"} Ağır Vasıta Yedek Parça`,
+        },
+      ],
+    },
+  };
+}
+
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const initialDb = await getServerSiteDatabase();
+  const siteUrl = (initialDb.seo.siteUrl || "https://anlotomotivyedekparca.com").replace(/\/$/, "");
+
   const orgJsonLd = {
     "@context": "https://schema.org",
     "@type": "AutoPartsStore",
-    name: "ANL Otomotiv",
-    alternateName: "ANL Otomotiv Truck Spare Parts",
-    url: DEFAULT_DATABASE.seo.siteUrl,
-    logo: `${DEFAULT_DATABASE.seo.siteUrl}/images/anl/01-logo/anl-otomotiv-logo-seffaf.png`,
-    description: DEFAULT_DATABASE.general.aboutText,
+    name: initialDb.general.brandName || "ANL Otomotiv",
+    alternateName: `${initialDb.general.brandName || "ANL Otomotiv"} ${initialDb.general.subBrandText || "Truck Spare Parts"}`,
+    url: siteUrl,
+    logo: `${siteUrl}/images/anl/01-logo/anl-otomotiv-logo-seffaf.png`,
+    description: initialDb.general.aboutText,
+    ...(initialDb.contact.phone ? { telephone: initialDb.contact.phone } : {}),
   };
 
   return (
@@ -77,7 +95,7 @@ export default function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
         />
-        <SiteDataProvider>
+        <SiteDataProvider initialData={initialDb}>
           <SplashLoader />
           <Header />
           <main className="min-h-[60vh]">{children}</main>
