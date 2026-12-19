@@ -299,6 +299,7 @@ export interface CatalogQueryParams {
   model?: string; // model name or CMS modelId
   category?: string; // categoryId or slug
   condition?: string;
+  source?: "all" | "excel" | "cms";
   page?: number;
   limit?: number;
 }
@@ -343,52 +344,67 @@ export function queryCatalog(db: SiteDatabase, params: CatalogQueryParams): Cata
   const condFilter = (params.condition || "").trim().toLowerCase();
 
   // 1) Filter CMS products (always appear first)
+  const sourceMode = params.source || "all";
   const cmsPublished = db.products.filter((p) => p.status === "published");
+  const overriddenSlugs = new Set<string>();
+  const overriddenCodes = new Set<string>();
+  for (const p of cmsPublished) {
+    if (p.slug) overriddenSlugs.add(p.slug);
+    if (p.productCode) overriddenCodes.add(compactCode(p.productCode));
+  }
+
   const matchedCms: CatalogProduct[] = [];
 
-  for (const p of cmsPublished) {
-    if (resolvedBrandId && p.brandId !== resolvedBrandId) continue;
-    if (resolvedCategoryId && p.categoryId !== resolvedCategoryId) continue;
-    if (condFilter && (p.condition || "").trim().toLowerCase() !== condFilter) continue;
+  if (sourceMode !== "excel") {
+    for (const p of cmsPublished) {
+      if (resolvedBrandId && p.brandId !== resolvedBrandId) continue;
+      if (resolvedCategoryId && p.categoryId !== resolvedCategoryId) continue;
+      if (condFilter && (p.condition || "").trim().toLowerCase() !== condFilter) continue;
 
-    const pModels = p.modelIds
-      .map((id) => db.models.find((m) => m.id === id)?.name ?? "")
-      .filter(Boolean);
+      const pModels = p.modelIds
+        .map((id) => db.models.find((m) => m.id === id)?.name ?? "")
+        .filter(Boolean);
 
-    if (rawModel) {
-      const idHit = cmsModelMatch ? p.modelIds.includes(cmsModelMatch.id) : p.modelIds.includes(rawModel);
-      const nameHit = pModels.some((m) => normalizeSearch(m).includes(modelSearchNorm));
-      if (!idHit && !nameHit) continue;
+      if (rawModel) {
+        const idHit = cmsModelMatch ? p.modelIds.includes(cmsModelMatch.id) : p.modelIds.includes(rawModel);
+        const nameHit = pModels.some((m) => normalizeSearch(m).includes(modelSearchNorm));
+        if (!idHit && !nameHit) continue;
+      }
+
+      if (oemNorm) {
+        const pCodeC = compactCode(p.productCode);
+        const pOemC = compactCode(p.oemNumber);
+        const oemHit =
+          normalizeSearch(p.oemNumber).includes(oemNorm) ||
+          normalizeSearch(p.productCode).includes(oemNorm) ||
+          (oemCompact.length >= 2 && (pCodeC.includes(oemCompact) || pOemC.includes(oemCompact)));
+        if (!oemHit) continue;
+      }
+
+      if (qNorm) {
+        const bName = db.brands.find((b) => b.id === p.brandId)?.name ?? "";
+        const cName = db.categories.find((c) => c.id === p.categoryId)?.name ?? "";
+        const hay = normalizeSearch(`${p.name} ${p.productCode} ${p.oemNumber} ${bName} ${cName} ${pModels.join(" ")}`);
+        const tokensOk = qTokens.every((tok) => hay.includes(tok));
+        const compactOk =
+          qCompact.length >= 3 &&
+          (compactCode(p.productCode).includes(qCompact) || compactCode(p.oemNumber).includes(qCompact));
+        if (!tokensOk && !compactOk) continue;
+      }
+
+      matchedCms.push(toCatalogProductFromCms(p, db));
     }
-
-    if (oemNorm) {
-      const pCodeC = compactCode(p.productCode);
-      const pOemC = compactCode(p.oemNumber);
-      const oemHit =
-        normalizeSearch(p.oemNumber).includes(oemNorm) ||
-        normalizeSearch(p.productCode).includes(oemNorm) ||
-        (oemCompact.length >= 2 && (pCodeC.includes(oemCompact) || pOemC.includes(oemCompact)));
-      if (!oemHit) continue;
-    }
-
-    if (qNorm) {
-      const bName = db.brands.find((b) => b.id === p.brandId)?.name ?? "";
-      const cName = db.categories.find((c) => c.id === p.categoryId)?.name ?? "";
-      const hay = normalizeSearch(`${p.name} ${p.productCode} ${p.oemNumber} ${bName} ${cName} ${pModels.join(" ")}`);
-      const tokensOk = qTokens.every((tok) => hay.includes(tok));
-      const compactOk =
-        qCompact.length >= 3 &&
-        (compactCode(p.productCode).includes(qCompact) || compactCode(p.oemNumber).includes(qCompact));
-      if (!tokensOk && !compactOk) continue;
-    }
-
-    matchedCms.push(toCatalogProductFromCms(p, db));
   }
 
   // 2) Filter Excel rows (skip condition filter if set, since Excel rows don't carry condition labels)
   const matchedExcel: IndexedExcelRow[] = [];
-  if (!condFilter) {
+  if (sourceMode !== "cms" && !condFilter) {
     for (const r of rows) {
+      if (sourceMode === "all") {
+        if (overriddenSlugs.has(r.s) || (r.codeCompact && overriddenCodes.has(r.codeCompact))) {
+          continue;
+        }
+      }
       if (resolvedBrandId && !r.brandIds.includes(resolvedBrandId)) continue;
       if (resolvedCategoryId && r.k !== resolvedCategoryId) continue;
 

@@ -11,6 +11,9 @@ export async function GET(req: NextRequest) {
   const pageNum = parseInt(sp.get("page") || "1", 10);
   const limitNum = parseInt(sp.get("limit") || "24", 10);
 
+  const rawSource = sp.get("source");
+  const source = rawSource === "excel" || rawSource === "cms" ? rawSource : "all";
+
   const result = queryCatalog(db, {
     q: sp.get("q") || "",
     oem: sp.get("oem") || "",
@@ -18,6 +21,7 @@ export async function GET(req: NextRequest) {
     model: sp.get("model") || "",
     category: sp.get("category") || "",
     condition: sp.get("condition") || "",
+    source,
     page: Number.isNaN(pageNum) ? 1 : pageNum,
     limit: Number.isNaN(limitNum) ? 24 : limitNum,
   });

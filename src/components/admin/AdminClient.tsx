@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Database,
   Download,
   ExternalLink,
@@ -13,6 +15,7 @@ import {
   Image as ImageIcon,
   Layers,
   LayoutDashboard,
+  Loader2,
   Lock,
   LogOut,
   Menu,
@@ -22,6 +25,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Search,
   Settings,
   Sliders,
   Trash2,
@@ -32,6 +36,7 @@ import {
 import { useSiteData } from "@/components/SiteDataProvider";
 import { AuthExpiredError, slugifyTr, uploadImageToServer } from "@/lib/db";
 import { downloadProductTemplateCsv, parseBulkProductsFile } from "@/lib/bulk-import";
+import type { CatalogProduct, CatalogQueryResponse } from "@/lib/catalog-types";
 import type { Brand, Category, FaqItem, HeroSlide, Product, VehicleModel } from "@/lib/types";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
 
@@ -532,13 +537,36 @@ function OverviewPanel({
   onImportJson: (file: File) => void;
   onReset: () => void;
 }) {
+  const EXCEL_CATALOG_COUNT = 4202;
+  const [liveTotalCount, setLiveTotalCount] = useState(db.products.length + EXCEL_CATALOG_COUNT);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/katalog/?limit=1", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: CatalogQueryResponse | null) => {
+        if (active && data && typeof data.total === "number") {
+          setLiveTotalCount(data.total);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [db.products.length]);
+
   const stats = [
-    { label: "Toplam Ürün", value: db.products.length, tab: "products" as AdminTab },
-    { label: "Araç Markası", value: db.brands.length, tab: "brands" as AdminTab },
-    { label: "Araç Modeli", value: db.models.length, tab: "models" as AdminTab },
-    { label: "Kategori", value: db.categories.length, tab: "categories" as AdminTab },
-    { label: "Slider", value: db.slides.length, tab: "sliders" as AdminTab },
-    { label: "SSS Kaydı", value: db.faqs.length, tab: "faqs" as AdminTab },
+    {
+      label: "Toplam Ürün",
+      value: liveTotalCount.toLocaleString("tr-TR"),
+      sub: `${db.products.length} özel + ${EXCEL_CATALOG_COUNT.toLocaleString("tr-TR")} Excel`,
+      tab: "products" as AdminTab,
+    },
+    { label: "Araç Markası", value: db.brands.length, sub: "Kayıtlı marka", tab: "brands" as AdminTab },
+    { label: "Araç Modeli", value: db.models.length, sub: "Temel model", tab: "models" as AdminTab },
+    { label: "Kategori", value: db.categories.length, sub: "Parça grubu", tab: "categories" as AdminTab },
+    { label: "Slider", value: db.slides.length, sub: "Ana sayfa", tab: "sliders" as AdminTab },
+    { label: "SSS Kaydı", value: db.faqs.length, sub: "Soru / cevap", tab: "faqs" as AdminTab },
   ];
 
   return (
@@ -570,6 +598,7 @@ function OverviewPanel({
           >
             <p className="text-xs font-semibold text-zinc-500">{s.label}</p>
             <p className="font-display mt-1 text-3xl font-extrabold text-[#101114]">{s.value}</p>
+            {s.sub && <p className="mt-0.5 text-[11px] font-medium text-zinc-500">{s.sub}</p>}
           </button>
         ))}
       </div>
@@ -684,6 +713,88 @@ function ProductsPanel({
 
   const [editing, setEditing] = useState<Product | null>(null);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"cms" | "excel">("cms");
+  const [excelQuery, setExcelQuery] = useState("");
+  const [excelBrand, setExcelBrand] = useState("");
+  const [excelPage, setExcelPage] = useState(1);
+  const [excelItems, setExcelItems] = useState<CatalogProduct[]>([]);
+  const [excelTotal, setExcelTotal] = useState(4202);
+  const [excelTotalPages, setExcelTotalPages] = useState(1);
+  const [excelLoading, setExcelLoading] = useState(false);
+
+  useEffect(() => {
+    if (viewMode !== "excel") return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setExcelLoading(true);
+      try {
+        const sp = new URLSearchParams();
+        sp.set("source", "excel");
+        sp.set("page", String(excelPage));
+        sp.set("limit", "25");
+        if (excelQuery.trim()) sp.set("q", excelQuery.trim());
+        if (excelBrand) sp.set("brand", excelBrand);
+        const res = await fetch(`/api/katalog/?${sp.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("Liste alınamadı.");
+        const data = (await res.json()) as CatalogQueryResponse;
+        setExcelItems(data.items);
+        setExcelTotal(data.total);
+        setExcelTotalPages(data.totalPages);
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          showToast("Excel ürün listesi yüklenemedi.", "error");
+        }
+      } finally {
+        if (!controller.signal.aborted) setExcelLoading(false);
+      }
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [viewMode, excelQuery, excelBrand, excelPage, showToast]);
+
+  const handleImportExcelToEditor = (item: CatalogProduct) => {
+    const existing = db.products.find(
+      (p) =>
+        p.slug === item.slug ||
+        (item.productCode &&
+          p.productCode.trim().toLowerCase() === item.productCode.trim().toLowerCase())
+    );
+    if (existing) {
+      setEditing(existing);
+      setViewMode("cms");
+      showToast("Bu ürün zaten özel listede mevcut; düzenleme ekranı açıldı.");
+      return;
+    }
+    setEditing({
+      id: `prod-${Date.now()}`,
+      name: item.name,
+      slug: item.slug,
+      images: item.images,
+      brandId: item.brandId === "universal" ? "" : item.brandId,
+      modelIds: [],
+      categoryId: item.categoryId,
+      oemNumber: item.oemNumber,
+      productCode: item.productCode,
+      description: item.description,
+      technicalNotes: item.technicalNotes || "",
+      price: item.price,
+      stockStatus: "",
+      condition: "",
+      compatibilityVerified: false,
+      isRepresentativeImage: true,
+      sahibindenUrl: "",
+      status: "published",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    setViewMode("cms");
+    showToast("Excel ürünü düzenleme formuna aktarıldı. Kaydettiğinizde sitedeki kaydı günceller.");
+  };
 
   const brandModels = useMemo(() => {
     if (!editing?.brandId) return [];
@@ -789,20 +900,45 @@ function ProductsPanel({
         </div>
 
         <span className="text-xs font-semibold text-zinc-500">
-          Panelde {db.products.length} özel ürün + Excel listesinde 4.202 kayıt
+          Toplam {(db.products.length + 4202).toLocaleString("tr-TR")} ürün ({db.products.length} özel + 4.202 Excel)
         </span>
       </div>
 
-      <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs leading-relaxed text-zinc-700">
-        <strong>Not:</strong> Aşağıdaki liste yalnızca yönetim panelinden özel olarak eklediğiniz
-        öne çıkan ürünleri gösterir. Excel fiyat listesinden aktarılan{" "}
-        <strong>4.202 ürün</strong> sitenin hızlı kalması için ayrı katalog veri katmanında
-        tutulur ve{" "}
-        <Link href="/yedek-parcalar/" target="_blank" className="font-bold text-[#E50914] underline">
-          /yedek-parcalar
-        </Link>{" "}
-        sayfasında otomatik listelenir. USD liste fiyatlarının görünürlüğünü{" "}
-        <strong>Site Ayarları</strong> bölümünden yönetebilirsiniz.
+      {/* Mode Switcher: Özel Ürünler vs Excel Fiyat Listesi */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl border border-[#E4E4E7] bg-white p-1 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setViewMode("cms")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+              viewMode === "cms"
+                ? "bg-[#101114] text-white"
+                : "text-zinc-600 hover:bg-[#F5F5F5] hover:text-[#101114]"
+            }`}
+          >
+            Özel / Panel Ürünleri ({db.products.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("excel")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+              viewMode === "excel"
+                ? "bg-[#E50914] text-white"
+                : "text-zinc-600 hover:bg-[#F5F5F5] hover:text-[#101114]"
+            }`}
+          >
+            Excel Fiyat Listesi (4.202)
+          </button>
+        </div>
+
+        <Link
+          href="/yedek-parcalar/"
+          target="_blank"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3.5 py-2 text-xs font-bold text-[#101114] hover:border-[#E50914] hover:text-[#E50914]"
+        >
+          Sitedeki Katalogda Gör
+          <ExternalLink className="h-3.5 w-3.5" />
+        </Link>
       </div>
 
       {importFeedback && (
@@ -1080,84 +1216,250 @@ function ProductsPanel({
       )}
 
       {/* Products List */}
-      <div className="overflow-x-auto rounded-2xl border border-[#E4E4E7] bg-white shadow-sm">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-[#E4E4E7] bg-[#F5F5F5] text-xs font-bold uppercase text-zinc-500">
-            <tr>
-              <th className="px-4 py-3">Ürün</th>
-              <th className="px-4 py-3">Marka / Kategori</th>
-              <th className="px-4 py-3">OEM</th>
-              <th className="px-4 py-3">Durum</th>
-              <th className="px-4 py-3 text-right">İşlem</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#F5F5F5]">
-            {db.products.map((p) => {
-              const bName = db.brands.find((b) => b.id === p.brandId)?.name ?? "—";
-              const cName = db.categories.find((c) => c.id === p.categoryId)?.name ?? "—";
-              return (
-                <tr key={p.id} className="hover:bg-[#F5F5F5]/40">
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-3">
-                      <img
-                        src={p.images[0] || "/images/anl/05-urun-ornekleri/fren-balatasi-takimi.webp"}
-                        alt={p.name}
-                        className="h-10 w-10 rounded-lg border border-[#E4E4E7] bg-white object-contain p-0.5"
-                      />
-                      <div>
-                        <p className="font-bold text-[#101114]">{p.name}</p>
-                        <p className="text-xs text-zinc-500">/{p.slug}</p>
+      {viewMode === "cms" ? (
+        <div className="overflow-x-auto rounded-2xl border border-[#E4E4E7] bg-white shadow-sm">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-[#E4E4E7] bg-[#F5F5F5] text-xs font-bold uppercase text-zinc-500">
+              <tr>
+                <th className="px-4 py-3">Ürün</th>
+                <th className="px-4 py-3">Marka / Kategori</th>
+                <th className="px-4 py-3">OEM</th>
+                <th className="px-4 py-3">Durum</th>
+                <th className="px-4 py-3 text-right">İşlem</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F5F5F5]">
+              {db.products.map((p) => {
+                const bName = db.brands.find((b) => b.id === p.brandId)?.name ?? "—";
+                const cName = db.categories.find((c) => c.id === p.categoryId)?.name ?? "—";
+                return (
+                  <tr key={p.id} className="hover:bg-[#F5F5F5]/40">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={p.images[0] || "/images/anl/05-urun-ornekleri/fren-balatasi-takimi.webp"}
+                          alt={p.name}
+                          className="h-10 w-10 rounded-lg border border-[#E4E4E7] bg-white object-contain p-0.5"
+                        />
+                        <div>
+                          <p className="font-bold text-[#101114]">{p.name}</p>
+                          <p className="text-xs text-zinc-500">/{p.slug}</p>
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-zinc-600">
-                    {bName} • {cName}
-                  </td>
-                  <td className="px-4 py-3 text-xs font-medium text-zinc-700">
-                    {p.oemNumber || "—"}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        p.status === "published"
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-zinc-100 text-zinc-600"
-                      }`}
-                    >
-                      {p.status === "published" ? "Yayında" : "Taslak"}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <div className="inline-flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditing(p)}
-                        className="rounded-lg border border-[#E4E4E7] px-2.5 py-1 text-xs font-bold hover:border-[#E50914] hover:text-[#E50914]"
+                    </td>
+                    <td className="px-4 py-3 text-xs text-zinc-600">
+                      {bName} • {cName}
+                    </td>
+                    <td className="px-4 py-3 text-xs font-medium text-zinc-700">
+                      {p.oemNumber || "—"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          p.status === "published"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-zinc-100 text-zinc-600"
+                        }`}
                       >
-                        Düzenle
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const ok = await saveDb((prev) => ({
-                            ...prev,
-                            products: prev.products.filter((x) => x.id !== p.id),
-                          }));
-                          if (ok) showToast("Ürün silindi.");
-                        }}
-                        className="rounded-lg border border-red-200 p-1.5 text-[#B80000] hover:bg-red-50"
-                        aria-label="Sil"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
+                        {p.status === "published" ? "Yayında" : "Taslak"}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditing(p)}
+                          className="rounded-lg border border-[#E4E4E7] px-2.5 py-1 text-xs font-bold hover:border-[#E50914] hover:text-[#E50914]"
+                        >
+                          Düzenle
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await saveDb((prev) => ({
+                              ...prev,
+                              products: prev.products.filter((x) => x.id !== p.id),
+                            }));
+                            if (ok) showToast("Ürün silindi.");
+                          }}
+                          className="rounded-lg border border-red-200 p-1.5 text-[#B80000] hover:bg-red-50"
+                          aria-label="Sil"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E4E4E7] bg-white p-4 shadow-sm">
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="text"
+                value={excelQuery}
+                onChange={(e) => {
+                  setExcelQuery(e.target.value);
+                  setExcelPage(1);
+                }}
+                placeholder="Ürün kodu, OEM numarası, parça adı veya model ara..."
+                className="h-10 w-full rounded-xl border border-[#E4E4E7] pr-3 pl-9 text-xs font-medium text-[#101114] focus:border-[#E50914] focus:outline-none sm:text-sm"
+              />
+            </div>
+
+            <select
+              value={excelBrand}
+              onChange={(e) => {
+                setExcelBrand(e.target.value);
+                setExcelPage(1);
+              }}
+              className="h-10 rounded-xl border border-[#E4E4E7] bg-white px-3 text-xs font-semibold text-[#101114] focus:border-[#E50914] focus:outline-none sm:text-sm"
+            >
+              <option value="">Tüm Markalar</option>
+              {db.brands.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+              <option value="universal">Universal</option>
+            </select>
+
+            <span className="text-xs font-semibold text-zinc-500">
+              {excelTotal.toLocaleString("tr-TR")} eşleşen kayıt
+            </span>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-[#E4E4E7] bg-white shadow-sm">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-[#E4E4E7] bg-[#F5F5F5] text-xs font-bold uppercase text-zinc-500">
+                <tr>
+                  <th className="px-4 py-3">Ürün / Kod</th>
+                  <th className="px-4 py-3">Marka / Modeller</th>
+                  <th className="px-4 py-3">OEM</th>
+                  <th className="px-4 py-3">Liste Fiyatı</th>
+                  <th className="px-4 py-3 text-right">İşlem</th>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+              </thead>
+              <tbody className="divide-y divide-[#F5F5F5]">
+                {excelLoading && excelItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-xs text-zinc-500">
+                      <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-[#E50914]" />
+                      Excel ürünleri yükleniyor...
+                    </td>
+                  </tr>
+                ) : excelItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-xs text-zinc-500">
+                      Aramanıza uygun Excel ürünü bulunamadı.
+                    </td>
+                  </tr>
+                ) : (
+                  excelItems.map((item) => (
+                    <tr key={item.id} className="hover:bg-[#F5F5F5]/40">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={
+                              item.images[0] ||
+                              "/images/anl/04-kategoriler/kaporta-parcalari.webp"
+                            }
+                            alt={item.name}
+                            className="h-10 w-10 shrink-0 rounded-lg border border-[#E4E4E7] bg-white object-contain p-0.5"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-bold text-[#E50914]">
+                              {item.productCode}
+                            </p>
+                            <p className="max-w-xs truncate font-bold text-[#101114]">
+                              {item.name}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-zinc-600">
+                        <p className="font-bold text-[#101114]">{item.brandName || "—"}</p>
+                        <p className="max-w-[200px] truncate text-[11px] text-zinc-500">
+                          {item.models.slice(0, 2).join(", ")}
+                          {item.models.length > 2 ? ` +${item.models.length - 2}` : ""}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium text-zinc-700">
+                        {item.oemNumbers.length > 0 ? (
+                          <>
+                            {item.oemNumbers[0]}
+                            {item.oemNumbers.length > 1 && (
+                              <span className="ml-1 text-[11px] text-zinc-400">
+                                +{item.oemNumbers.length - 1}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-bold text-[#101114]">
+                        {item.price || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-2">
+                          <Link
+                            href={`/urunler/${item.slug}/`}
+                            target="_blank"
+                            className="rounded-lg border border-[#E4E4E7] px-2.5 py-1 text-xs font-bold text-zinc-700 hover:border-[#101114] hover:text-[#101114]"
+                          >
+                            Gör
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => handleImportExcelToEditor(item)}
+                            className="rounded-lg bg-[#E50914] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#B80000]"
+                          >
+                            Düzenle
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {excelTotalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E4E4E7] bg-white px-4 py-3 text-xs">
+              <span className="font-semibold text-zinc-500">
+                Sayfa {excelPage} / {excelTotalPages} ({excelTotal.toLocaleString("tr-TR")} kayıt)
+              </span>
+              <div className="inline-flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={excelLoading || excelPage <= 1}
+                  onClick={() => setExcelPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] px-3 py-1.5 font-bold text-[#101114] hover:border-[#E50914] disabled:opacity-45"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Önceki
+                </button>
+                <button
+                  type="button"
+                  disabled={excelLoading || excelPage >= excelTotalPages}
+                  onClick={() => setExcelPage((p) => Math.min(excelTotalPages, p + 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] px-3 py-1.5 font-bold text-[#101114] hover:border-[#E50914] disabled:opacity-45"
+                >
+                  Sonraki
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
