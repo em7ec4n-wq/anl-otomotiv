@@ -7,16 +7,49 @@ import { useSiteData } from "./SiteDataProvider";
 import { Breadcrumb } from "./Breadcrumb";
 import { WhatsAppIcon } from "./WhatsAppIcon";
 import { buildProductWhatsAppMessage } from "@/lib/whatsapp";
+import type { CatalogProduct } from "@/lib/catalog-types";
 
-export function ProductDetailClient({ slug }: { slug: string }) {
+interface ProductDetailClientProps {
+  slug: string;
+  initialProduct?: CatalogProduct | null;
+  initialRelated?: CatalogProduct[];
+}
+
+export function ProductDetailClient({
+  slug,
+  initialProduct = null,
+  initialRelated = [],
+}: ProductDetailClientProps) {
   const { db, openWhatsApp } = useSiteData();
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
 
-  const product = useMemo(
-    () => db.products.find((p) => p.slug === slug && p.status === "published"),
-    [db.products, slug]
-  );
+  const product = useMemo<CatalogProduct | null>(() => {
+    const cmsMatch = db.products.find((p) => p.slug === slug && p.status === "published");
+    if (cmsMatch) {
+      const brandName = db.brands.find((b) => b.id === cmsMatch.brandId)?.name ?? "";
+      const categoryName = db.categories.find((c) => c.id === cmsMatch.categoryId)?.name ?? "";
+      const models = cmsMatch.modelIds
+        .map((id) => db.models.find((m) => m.id === id)?.name)
+        .filter((n): n is string => Boolean(n));
+      const oemNumbers = cmsMatch.oemNumber
+        ? cmsMatch.oemNumber
+            .split(/[\r\n,;]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+      return {
+        ...cmsMatch,
+        source: "cms",
+        brandIds: cmsMatch.brandId ? [cmsMatch.brandId] : [],
+        brandName,
+        categoryName,
+        models,
+        oemNumbers,
+      };
+    }
+    return initialProduct;
+  }, [db, slug, initialProduct]);
 
   const brand = useMemo(
     () => (product ? db.brands.find((b) => b.id === product.brandId) : undefined),
@@ -28,19 +61,22 @@ export function ProductDetailClient({ slug }: { slug: string }) {
     [db.categories, product]
   );
 
-  const modelNames = useMemo(() => {
-    if (!product) return [];
-    return product.modelIds
-      .map((id) => db.models.find((m) => m.id === id)?.name)
-      .filter((n): n is string => Boolean(n));
-  }, [db.models, product]);
-
-  const relatedProducts = useMemo(() => {
+  const relatedProducts = useMemo<CatalogProduct[]>(() => {
+    if (initialRelated.length > 0) return initialRelated;
     if (!product) return [];
     return db.products
       .filter((p) => p.status === "published" && p.id !== product.id)
-      .slice(0, 3);
-  }, [db.products, product]);
+      .slice(0, 4)
+      .map((p) => ({
+        ...p,
+        source: "cms",
+        brandIds: p.brandId ? [p.brandId] : [],
+        brandName: db.brands.find((b) => b.id === p.brandId)?.name ?? "",
+        categoryName: db.categories.find((c) => c.id === p.categoryId)?.name ?? "",
+        models: [],
+        oemNumbers: p.oemNumber ? [p.oemNumber] : [],
+      }));
+  }, [initialRelated, db, product]);
 
   if (!product) {
     return (
@@ -75,9 +111,10 @@ export function ProductDetailClient({ slug }: { slug: string }) {
     openWhatsApp(
       buildProductWhatsAppMessage({
         productName: product.name,
+        productCode: product.productCode,
         oemNumber: product.oemNumber,
-        brandName: brand?.name,
-        modelName: modelNames.join(", "),
+        brandName: product.brandName || brand?.name,
+        modelName: product.models.join(", "),
         quantity,
         productUrl,
       })
@@ -111,6 +148,11 @@ export function ProductDetailClient({ slug }: { slug: string }) {
                 alt={product.name}
                 className="h-full w-full object-contain"
               />
+              {product.productCode && (
+                <span className="absolute top-3 left-3 rounded-lg bg-[#101114]/85 px-2.5 py-1 text-xs font-bold tracking-wide text-white">
+                  {product.productCode}
+                </span>
+              )}
               {product.isRepresentativeImage && (
                 <span className="absolute right-3 bottom-3 rounded-lg bg-black/70 px-2.5 py-1 text-xs font-medium text-white">
                   Temsilî Kategori Görseli
@@ -131,7 +173,11 @@ export function ProductDetailClient({ slug }: { slug: string }) {
                         : "border-[#E4E4E7] hover:border-zinc-400"
                     }`}
                   >
-                    <img src={img} alt={`${product.name} ${idx + 1}`} className="h-full w-full object-contain" />
+                    <img
+                      src={img}
+                      alt={`${product.name} ${idx + 1}`}
+                      className="h-full w-full object-contain"
+                    />
                   </button>
                 ))}
               </div>
@@ -142,15 +188,25 @@ export function ProductDetailClient({ slug }: { slug: string }) {
           <div className="flex flex-col justify-between lg:col-span-6">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                {category && (
+                {product.categoryName && (
                   <span className="rounded-lg bg-[#F5F5F5] px-2.5 py-1 text-xs font-bold text-zinc-700">
-                    {category.name}
+                    {product.categoryName}
+                  </span>
+                )}
+                {product.brandName && (
+                  <span className="rounded-lg bg-[#E50914]/10 px-2.5 py-1 text-xs font-bold text-[#E50914]">
+                    {product.brandName}
                   </span>
                 )}
                 {product.compatibilityVerified && (
                   <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Uyumlu Parça
+                  </span>
+                )}
+                {product.source === "excel" && (
+                  <span className="rounded-lg bg-zinc-100 px-2.5 py-1 text-xs font-semibold text-zinc-600 ring-1 ring-zinc-200">
+                    Fiyat Listesi Kaydı
                   </span>
                 )}
               </div>
@@ -160,9 +216,16 @@ export function ProductDetailClient({ slug }: { slug: string }) {
               </h1>
 
               {db.general.showPricesWhenAvailable && product.price.trim() && (
-                <p className="mt-3 font-display text-3xl font-extrabold text-[#E50914]">
-                  {product.price}
-                </p>
+                <div className="mt-3 flex items-baseline gap-2">
+                  <p className="font-display text-3xl font-extrabold text-[#E50914]">
+                    {product.price}
+                  </p>
+                  {product.source === "excel" && (
+                    <span className="text-xs font-medium text-zinc-500">
+                      (Liste fiyatı — güncel fiyat için teyit alınız)
+                    </span>
+                  )}
+                </div>
               )}
 
               {/* Technical Specs Table */}
@@ -174,27 +237,50 @@ export function ProductDetailClient({ slug }: { slug: string }) {
                       <dd className="col-span-2 font-bold text-[#101114]">{product.productCode}</dd>
                     </div>
                   )}
-                  {product.oemNumber && (
+                  {product.oemNumbers.length > 0 && (
                     <div className="grid grid-cols-3 bg-[#F5F5F5]/50 px-4 py-2.5">
-                      <dt className="font-semibold text-zinc-500">OEM Numarası</dt>
-                      <dd className="col-span-2 font-bold text-[#101114]">{product.oemNumber}</dd>
-                    </div>
-                  )}
-                  {brand && (
-                    <div className="grid grid-cols-3 bg-white px-4 py-2.5">
-                      <dt className="font-semibold text-zinc-500">Araç Markası</dt>
-                      <dd className="col-span-2 font-bold text-[#101114]">
-                        <Link href={`/markalar/${brand.slug}`} className="hover:text-[#E50914]">
-                          {brand.name}
-                        </Link>
+                      <dt className="font-semibold text-zinc-500">
+                        OEM / Referans ({product.oemNumbers.length})
+                      </dt>
+                      <dd className="col-span-2 flex flex-wrap gap-1.5">
+                        {product.oemNumbers.map((oem) => (
+                          <Link
+                            key={oem}
+                            href={`/yedek-parcalar/?oem=${encodeURIComponent(oem)}`}
+                            className="rounded-md border border-[#E4E4E7] bg-white px-2 py-0.5 text-xs font-bold text-[#101114] transition hover:border-[#E50914] hover:text-[#E50914]"
+                          >
+                            {oem}
+                          </Link>
+                        ))}
                       </dd>
                     </div>
                   )}
-                  {modelNames.length > 0 && (
+                  {(product.brandName || brand) && (
+                    <div className="grid grid-cols-3 bg-white px-4 py-2.5">
+                      <dt className="font-semibold text-zinc-500">Araç Markası</dt>
+                      <dd className="col-span-2 font-bold text-[#101114]">
+                        {brand ? (
+                          <Link href={`/markalar/${brand.slug}`} className="hover:text-[#E50914]">
+                            {product.brandName || brand.name}
+                          </Link>
+                        ) : (
+                          product.brandName
+                        )}
+                      </dd>
+                    </div>
+                  )}
+                  {product.models.length > 0 && (
                     <div className="grid grid-cols-3 bg-[#F5F5F5]/50 px-4 py-2.5">
-                      <dt className="font-semibold text-zinc-500">İlgili Modeller</dt>
-                      <dd className="col-span-2 font-medium text-[#101114]">
-                        {modelNames.join(", ")}
+                      <dt className="font-semibold text-zinc-500">Listelenen Modeller</dt>
+                      <dd className="col-span-2 flex flex-wrap gap-1.5">
+                        {product.models.map((m) => (
+                          <span
+                            key={m}
+                            className="rounded-md bg-white px-2 py-0.5 text-xs font-medium text-zinc-700 ring-1 ring-[#E4E4E7]"
+                          >
+                            {m}
+                          </span>
+                        ))}
                       </dd>
                     </div>
                   )}
@@ -207,7 +293,9 @@ export function ProductDetailClient({ slug }: { slug: string }) {
                   {db.general.showStockWhenAvailable && product.stockStatus.trim() && (
                     <div className="grid grid-cols-3 bg-[#F5F5F5]/50 px-4 py-2.5">
                       <dt className="font-semibold text-zinc-500">Stok Bilgisi</dt>
-                      <dd className="col-span-2 font-semibold text-[#101114]">{product.stockStatus}</dd>
+                      <dd className="col-span-2 font-semibold text-[#101114]">
+                        {product.stockStatus}
+                      </dd>
                     </div>
                   )}
                 </dl>
@@ -301,37 +389,37 @@ export function ProductDetailClient({ slug }: { slug: string }) {
             <h2 className="font-display text-2xl font-extrabold text-[#101114]">
               İlgili <span className="text-[#E50914]">Ürünler</span>
             </h2>
-            <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {relatedProducts.map((rel) => {
-                const relBrand = db.brands.find((b) => b.id === rel.brandId)?.name ?? "";
-                const relCat = db.categories.find((c) => c.id === rel.categoryId)?.name ?? "";
-                return (
-                  <Link
-                    key={rel.id}
-                    href={`/urunler/${rel.slug}`}
-                    className="group flex items-center gap-4 rounded-2xl border border-[#E4E4E7] bg-white p-4 transition hover:border-[#E50914] hover:shadow-sm"
-                  >
-                    <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-[#F5F5F5] p-2">
-                      <img
-                        src={
-                          rel.images[0] ||
-                          "/images/anl/05-urun-ornekleri/fren-balatasi-takimi.webp"
-                        }
-                        alt={rel.name}
-                        loading="lazy"
-                        className="h-full w-full object-contain"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[11px] font-semibold text-zinc-500">{relCat}</span>
-                      <h3 className="truncate text-sm font-bold text-[#101114] group-hover:text-[#E50914]">
-                        {rel.name}
-                      </h3>
-                      <p className="mt-0.5 text-xs text-zinc-500">{relBrand}</p>
-                    </div>
-                  </Link>
-                );
-              })}
+            <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {relatedProducts.map((rel) => (
+                <Link
+                  key={rel.id}
+                  href={`/urunler/${rel.slug}`}
+                  className="group flex items-center gap-3.5 rounded-2xl border border-[#E4E4E7] bg-white p-3.5 transition hover:border-[#E50914] hover:shadow-sm"
+                >
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-[#F5F5F5] p-2">
+                    <img
+                      src={
+                        rel.images[0] ||
+                        "/images/anl/05-urun-ornekleri/fren-balatasi-takimi.webp"
+                      }
+                      alt={rel.name}
+                      loading="lazy"
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    {rel.productCode && (
+                      <span className="text-[10px] font-bold text-[#E50914]">{rel.productCode}</span>
+                    )}
+                    <h3 className="line-clamp-2 text-xs leading-snug font-bold text-[#101114] group-hover:text-[#E50914]">
+                      {rel.name}
+                    </h3>
+                    <p className="mt-0.5 truncate text-[11px] text-zinc-500">
+                      {rel.brandName || rel.categoryName}
+                    </p>
+                  </div>
+                </Link>
+              ))}
             </div>
           </div>
         )}

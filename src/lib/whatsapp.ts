@@ -1,5 +1,6 @@
 export interface ProductWhatsAppPayload {
   productName?: string;
+  productCode?: string;
   oemNumber?: string;
   brandName?: string;
   modelName?: string;
@@ -31,6 +32,9 @@ export function buildProductWhatsAppMessage(payload: ProductWhatsAppPayload): st
 
   if (payload.productName?.trim()) {
     lines.push(`Ürün: ${payload.productName.trim()}`);
+  }
+  if (payload.productCode?.trim()) {
+    lines.push(`Ürün Kodu: ${payload.productCode.trim()}`);
   }
   if (payload.oemNumber?.trim()) {
     lines.push(`OEM Numarası: ${payload.oemNumber.trim()}`);

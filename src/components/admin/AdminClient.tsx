@@ -574,6 +574,30 @@ function OverviewPanel({
         ))}
       </div>
 
+      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 sm:flex-row sm:items-center">
+        <div className="text-sm text-emerald-950">
+          <strong>Excel Fiyat Listesi Aktif:</strong> <em>Son Hali</em> sayfasındaki{" "}
+          <strong>4.202 ürün</strong> site kataloğunda arama, marka/model ve OEM filtrelemesiyle
+          yayındadır. USD liste fiyatlarını{" "}
+          <button
+            type="button"
+            onClick={() => onNavigate("settings")}
+            className="font-bold underline hover:text-[#E50914]"
+          >
+            Site Ayarları
+          </button>{" "}
+          sekmesinden tek tıkla gizleyebilir veya gösterebilirsiniz.
+        </div>
+        <Link
+          href="/yedek-parcalar/"
+          target="_blank"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#101114] px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800"
+        >
+          Katalogda Gör
+          <ExternalLink className="h-3.5 w-3.5" />
+        </Link>
+      </div>
+
       <div className="rounded-2xl border border-[#E4E4E7] bg-white p-5 shadow-sm">
         <h2 className="font-display text-lg font-extrabold text-[#101114]">
           Veritabanı Yedekleme &amp; Geri Yükleme
@@ -765,8 +789,20 @@ function ProductsPanel({
         </div>
 
         <span className="text-xs font-semibold text-zinc-500">
-          Toplam {db.products.length} ürün
+          Panelde {db.products.length} özel ürün + Excel listesinde 4.202 kayıt
         </span>
+      </div>
+
+      <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs leading-relaxed text-zinc-700">
+        <strong>Not:</strong> Aşağıdaki liste yalnızca yönetim panelinden özel olarak eklediğiniz
+        öne çıkan ürünleri gösterir. Excel fiyat listesinden aktarılan{" "}
+        <strong>4.202 ürün</strong> sitenin hızlı kalması için ayrı katalog veri katmanında
+        tutulur ve{" "}
+        <Link href="/yedek-parcalar/" target="_blank" className="font-bold text-[#E50914] underline">
+          /yedek-parcalar
+        </Link>{" "}
+        sayfasında otomatik listelenir. USD liste fiyatlarının görünürlüğünü{" "}
+        <strong>Site Ayarları</strong> bölümünden yönetebilirsiniz.
       </div>
 
       {importFeedback && (

@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { getServerSiteDatabase } from "@/lib/server-store";
+import { getAllExcelSlugs } from "@/lib/excel-catalog";
 
 export const dynamic = "force-dynamic";
 
@@ -36,14 +37,27 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.85,
     }));
 
+  const cmsSlugs = new Set<string>();
   const productRoutes = db.products
     .filter((p) => p.status === "published")
-    .map((p) => ({
-      url: `${base}/urunler/${p.slug}/`,
+    .map((p) => {
+      cmsSlugs.add(p.slug);
+      return {
+        url: `${base}/urunler/${p.slug}/`,
+        lastModified: now,
+        changeFrequency: "weekly" as const,
+        priority: 0.8,
+      };
+    });
+
+  const excelRoutes = getAllExcelSlugs()
+    .filter((slug) => !cmsSlugs.has(slug))
+    .map((slug) => ({
+      url: `${base}/urunler/${slug}/`,
       lastModified: now,
-      changeFrequency: "weekly" as const,
-      priority: 0.8,
+      changeFrequency: "monthly" as const,
+      priority: 0.6,
     }));
 
-  return [...staticRoutes, ...brandRoutes, ...productRoutes];
+  return [...staticRoutes, ...brandRoutes, ...productRoutes, ...excelRoutes];
 }

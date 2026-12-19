@@ -1,35 +1,77 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, Truck } from "lucide-react";
+import { ArrowRight, CheckCircle2, Loader2, Search, Truck } from "lucide-react";
 import { useSiteData } from "./SiteDataProvider";
 import { Breadcrumb } from "./Breadcrumb";
+import { Pagination } from "./Pagination";
 import { WhatsAppIcon } from "./WhatsAppIcon";
 import { buildPartRequestWhatsAppMessage, buildProductWhatsAppMessage } from "@/lib/whatsapp";
+import type { CatalogProduct, CatalogQueryResponse } from "@/lib/catalog-types";
+
+const PAGE_SIZE = 24;
 
 export function BrandDetailClient({ slug }: { slug: string }) {
   const { db, openWhatsApp } = useSiteData();
-  const [selectedModelId, setSelectedModelId] = useState<string>("");
+  const listTopRef = useRef<HTMLDivElement>(null);
+
+  const [selectedModel, setSelectedModel] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showAllModels, setShowAllModels] = useState(false);
+  const [page, setPage] = useState(1);
+
+  const [items, setItems] = useState<CatalogProduct[]>([]);
+  const [models, setModels] = useState<string[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
 
   const brand = useMemo(
     () => db.brands.find((b) => b.slug === slug && b.status === "published"),
     [db.brands, slug]
   );
 
-  const models = useMemo(() => {
-    if (!brand) return [];
-    return db.models.filter((m) => m.brandId === brand.id && m.status === "published");
-  }, [db.models, brand]);
+  useEffect(() => {
+    if (!brand) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      try {
+        const sp = new URLSearchParams();
+        sp.set("brand", brand.id);
+        if (selectedModel) sp.set("model", selectedModel);
+        if (searchQuery.trim()) sp.set("q", searchQuery.trim());
+        sp.set("page", String(page));
+        sp.set("limit", String(PAGE_SIZE));
 
-  const products = useMemo(() => {
-    if (!brand) return [];
-    return db.products.filter((p) => {
-      if (p.status !== "published" || p.brandId !== brand.id) return false;
-      if (selectedModelId && !p.modelIds.includes(selectedModelId)) return false;
-      return true;
-    });
-  }, [db.products, brand, selectedModelId]);
+        const res = await fetch(`/api/katalog/?${sp.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("Failed");
+        const data = (await res.json()) as CatalogQueryResponse;
+        setItems(data.items);
+        setTotal(data.total);
+        setTotalPages(data.totalPages);
+        setModels(data.models);
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setItems([]);
+          setTotal(0);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }, 180);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [brand, selectedModel, searchQuery, page]);
 
   if (!brand) {
     return (
@@ -47,6 +89,8 @@ export function BrandDetailClient({ slug }: { slug: string }) {
       </div>
     );
   }
+
+  const visibleModels = showAllModels ? models : models.slice(0, 14);
 
   return (
     <div className="bg-white pb-16">
@@ -84,9 +128,7 @@ export function BrandDetailClient({ slug }: { slug: string }) {
                   openWhatsApp(
                     buildPartRequestWhatsAppMessage({
                       brandName: brand.name,
-                      modelName: selectedModelId
-                        ? models.find((m) => m.id === selectedModelId)?.name
-                        : undefined,
+                      modelName: selectedModel || undefined,
                     })
                   )
                 }
@@ -110,137 +152,234 @@ export function BrandDetailClient({ slug }: { slug: string }) {
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setSelectedModelId("")}
+              onClick={() => {
+                setSelectedModel("");
+                setPage(1);
+              }}
               className={`rounded-xl px-4 py-2 text-xs font-bold transition sm:text-sm ${
-                selectedModelId === ""
+                selectedModel === ""
                   ? "bg-[#E50914] text-white"
                   : "border border-[#E4E4E7] bg-white text-[#101114] hover:border-[#E50914]"
               }`}
             >
               Tüm Modeller ({models.length})
             </button>
-            {models.map((m) => (
+            {visibleModels.map((m) => (
               <button
-                key={m.id}
+                key={m}
                 type="button"
-                onClick={() => setSelectedModelId(m.id)}
-                className={`rounded-xl px-4 py-2 text-xs font-bold transition sm:text-sm ${
-                  selectedModelId === m.id
+                onClick={() => {
+                  setSelectedModel(m);
+                  setPage(1);
+                }}
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  selectedModel === m
                     ? "bg-[#E50914] text-white"
                     : "border border-[#E4E4E7] bg-white text-[#101114] hover:border-[#E50914]"
                 }`}
               >
-                {m.name}
+                {m}
               </button>
             ))}
+            {models.length > 14 && (
+              <button
+                type="button"
+                onClick={() => setShowAllModels((v) => !v)}
+                className="rounded-xl border border-dashed border-[#E50914]/50 bg-[#E50914]/5 px-3.5 py-2 text-xs font-bold text-[#E50914] hover:bg-[#E50914]/10"
+              >
+                {showAllModels ? "Daha Az Göster" : `+${models.length - 14} Model Daha`}
+              </button>
+            )}
           </div>
         </div>
 
         {/* Registered Products for this Brand */}
-        <div>
-          <h2 className="font-display text-2xl font-extrabold text-[#101114]">
-            Kayıtlı {brand.name} Ürünleri
-          </h2>
+        <div ref={listTopRef} className="scroll-mt-24">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl font-extrabold text-[#101114]">
+                Kayıtlı {brand.name} Ürünleri
+              </h2>
+              <p className="mt-0.5 text-xs font-medium text-zinc-500">
+                Toplam <strong className="text-[#101114]">{total.toLocaleString("tr-TR")}</strong>{" "}
+                kayıt
+                {totalPages > 1 ? ` (Sayfa ${page} / ${totalPages})` : ""}
+              </p>
+            </div>
 
-          {products.length > 0 ? (
+            <div className="relative w-full sm:w-72">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder={`${brand.name} içinde kod, OEM veya parça ara...`}
+                className="h-10 w-full rounded-xl border border-[#E4E4E7] bg-white pr-3 pl-9 text-xs font-medium text-[#101114] focus:border-[#E50914] focus:outline-none sm:text-sm"
+              />
+            </div>
+          </div>
+
+          {loading && items.length === 0 ? (
             <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {products.map((product) => {
-                const catName = db.categories.find((c) => c.id === product.categoryId)?.name ?? "";
-                const modelNames = product.modelIds
-                  .map((id) => db.models.find((m) => m.id === id)?.name)
-                  .filter(Boolean)
-                  .join(", ");
-                const url =
-                  typeof window !== "undefined"
-                    ? `${window.location.origin}/urunler/${product.slug}/`
-                    : `${db.seo.siteUrl}/urunler/${product.slug}/`;
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-72 animate-pulse rounded-2xl border border-[#E4E4E7] bg-[#F5F5F5]"
+                />
+              ))}
+            </div>
+          ) : items.length > 0 ? (
+            <>
+              <div className="relative mt-5">
+                {loading && (
+                  <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold text-zinc-500">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E50914]" />
+                    Güncelleniyor...
+                  </div>
+                )}
+                <div
+                  className={`grid grid-cols-1 gap-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${
+                    loading ? "opacity-65" : "opacity-100"
+                  }`}
+                >
+                  {items.map((product) => {
+                    const modelSummary = product.models.slice(0, 2).join(", ");
+                    const extraModelCount = Math.max(product.models.length - 2, 0);
+                    const primaryOems = product.oemNumbers.slice(0, 2).join(", ");
+                    const extraOemCount = Math.max(product.oemNumbers.length - 2, 0);
+                    const url =
+                      typeof window !== "undefined"
+                        ? `${window.location.origin}/urunler/${product.slug}/`
+                        : `${db.seo.siteUrl}/urunler/${product.slug}/`;
 
-                return (
-                  <div
-                    key={product.id}
-                    className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white shadow-sm transition hover:border-[#E50914]"
-                  >
-                    <Link
-                      href={`/urunler/${product.slug}`}
-                      className="flex aspect-[4/3] items-center justify-center bg-[#F5F5F5] p-5"
-                    >
-                      <img
-                        src={product.images[0] || "/images/anl/05-urun-ornekleri/fren-balatasi-takimi.webp"}
-                        alt={product.name}
-                        className="h-full w-full object-contain"
-                      />
-                    </Link>
-                    <div className="flex flex-1 flex-col justify-between p-4">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {catName && (
-                            <span className="rounded-md bg-[#F5F5F5] px-2 py-0.5 text-[11px] font-semibold text-zinc-600">
-                              {catName}
-                            </span>
-                          )}
-                          {product.compatibilityVerified && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-3 w-3" />
-                              Uyumlu Parça
-                            </span>
-                          )}
-                        </div>
-                        <Link href={`/urunler/${product.slug}`}>
-                          <h3 className="mt-2 text-base font-bold text-[#101114] hover:text-[#E50914]">
-                            {product.name}
-                          </h3>
-                        </Link>
-                        {product.oemNumber && (
-                          <p className="mt-1 text-xs font-medium text-zinc-500">
-                            OEM: <span className="text-[#101114]">{product.oemNumber}</span>
-                          </p>
-                        )}
-                        {modelNames && (
-                          <p className="mt-1 text-xs text-zinc-600">
-                            Modeller: {brand.name} {modelNames}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="mt-4 grid grid-cols-2 gap-2">
+                    return (
+                      <div
+                        key={product.id}
+                        className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white shadow-sm transition hover:border-[#E50914]"
+                      >
                         <Link
                           href={`/urunler/${product.slug}`}
-                          className="inline-flex items-center justify-center rounded-xl border border-[#E4E4E7] px-3 py-2.5 text-xs font-bold text-[#101114] transition hover:border-[#E50914] hover:text-[#E50914]"
+                          className="relative flex aspect-[4/3] items-center justify-center bg-[#F5F5F5] p-5"
                         >
-                          Ürünü İncele
+                          <img
+                            src={
+                              product.images[0] ||
+                              "/images/anl/05-urun-ornekleri/fren-balatasi-takimi.webp"
+                            }
+                            alt={product.name}
+                            loading="lazy"
+                            className="h-full w-full object-contain"
+                          />
+                          {product.productCode && (
+                            <span className="absolute top-2.5 left-2.5 rounded bg-[#101114]/85 px-2 py-0.5 text-[10px] font-bold text-white">
+                              {product.productCode}
+                            </span>
+                          )}
+                          {product.isRepresentativeImage && (
+                            <span className="absolute right-2.5 bottom-2.5 rounded bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white">
+                              Temsilî Görsel
+                            </span>
+                          )}
                         </Link>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openWhatsApp(
-                              buildProductWhatsAppMessage({
-                                productName: product.name,
-                                oemNumber: product.oemNumber,
-                                brandName: brand.name,
-                                modelName: modelNames,
-                                quantity: 1,
-                                productUrl: url,
-                              })
-                            )
-                          }
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2.5 text-xs font-bold text-white transition hover:bg-[#1ebe5d]"
-                        >
-                          <WhatsAppIcon className="h-3.5 w-3.5" />
-                          Fiyat Al
-                        </button>
+                        <div className="flex flex-1 flex-col justify-between p-4">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {product.categoryName && (
+                                <span className="rounded-md bg-[#F5F5F5] px-2 py-0.5 text-[11px] font-semibold text-zinc-600">
+                                  {product.categoryName}
+                                </span>
+                              )}
+                              {product.compatibilityVerified && (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Uyumlu Parça
+                                </span>
+                              )}
+                            </div>
+                            <Link href={`/urunler/${product.slug}`}>
+                              <h3 className="mt-2 line-clamp-2 text-[15px] leading-snug font-bold text-[#101114] hover:text-[#E50914]">
+                                {product.name}
+                              </h3>
+                            </Link>
+                            {primaryOems && (
+                              <p className="mt-1.5 text-xs font-medium text-zinc-500">
+                                OEM: <span className="text-[#101114]">{primaryOems}</span>
+                                {extraOemCount > 0 && (
+                                  <span className="ml-1 text-[11px] text-zinc-400">
+                                    +{extraOemCount}
+                                  </span>
+                                )}
+                              </p>
+                            )}
+                            {modelSummary && (
+                              <p className="mt-1 line-clamp-1 text-xs text-zinc-600">
+                                Modeller: {modelSummary}
+                                {extraModelCount > 0 ? ` +${extraModelCount}` : ""}
+                              </p>
+                            )}
+                            {db.general.showPricesWhenAvailable && product.price.trim() && (
+                              <p className="mt-2 font-display text-xl font-extrabold text-[#E50914]">
+                                {product.price}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="mt-4 grid grid-cols-2 gap-2">
+                            <Link
+                              href={`/urunler/${product.slug}`}
+                              className="inline-flex items-center justify-center rounded-xl border border-[#E4E4E7] px-3 py-2.5 text-xs font-bold text-[#101114] transition hover:border-[#E50914] hover:text-[#E50914]"
+                            >
+                              Ürünü İncele
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openWhatsApp(
+                                  buildProductWhatsAppMessage({
+                                    productName: product.name,
+                                    productCode: product.productCode,
+                                    oemNumber: product.oemNumber,
+                                    brandName: product.brandName || brand.name,
+                                    modelName: product.models.join(", "),
+                                    quantity: 1,
+                                    productUrl: url,
+                                  })
+                                )
+                              }
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2.5 text-xs font-bold text-white transition hover:bg-[#1ebe5d]"
+                            >
+                              <WhatsAppIcon className="h-3.5 w-3.5" />
+                              Fiyat Al
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <Pagination
+                page={page}
+                totalPages={totalPages}
+                disabled={loading}
+                onPageChange={(next) => {
+                  setPage(next);
+                  listTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+              />
+            </>
           ) : (
             <div className="mt-5 rounded-2xl border border-dashed border-[#E4E4E7] bg-[#F5F5F5]/60 p-8 text-center">
               <p className="text-base font-bold text-[#101114]">
-                Bu marka ve model seçimi için katalogda henüz kayıtlı ürün bulunmuyor.
+                Bu marka ve arama kriterleri için kayıtlı ürün bulunamadı.
               </p>
               <p className="mt-1 text-sm text-zinc-600">
-                Aradığınız {brand.name} yedek parçasını WhatsApp üzerinden doğrudan bize sorabilirsiniz.
+                Aradığınız {brand.name} yedek parçasını WhatsApp üzerinden doğrudan bize
+                sorabilirsiniz.
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-3">
                 <button
@@ -249,9 +388,8 @@ export function BrandDetailClient({ slug }: { slug: string }) {
                     openWhatsApp(
                       buildPartRequestWhatsAppMessage({
                         brandName: brand.name,
-                        modelName: selectedModelId
-                          ? models.find((m) => m.id === selectedModelId)?.name
-                          : undefined,
+                        modelName: selectedModel || undefined,
+                        partName: searchQuery.trim() || undefined,
                       })
                     )
                   }
@@ -264,7 +402,7 @@ export function BrandDetailClient({ slug }: { slug: string }) {
                   href="/parca-talebi"
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-5 py-2.5 text-sm font-bold text-[#101114]"
                 >
-                  Parça Talebi Oluştur
+                  Parça Talep Formu
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </div>
