@@ -40,7 +40,7 @@ export function CatalogClient() {
   const [items, setItems] = useState<CatalogProduct[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [excelTotal, setExcelTotal] = useState(4202);
+  const [excelTotal, setExcelTotal] = useState(0);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [brandCounts, setBrandCounts] = useState<Record<string, number>>({});
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
@@ -323,12 +323,17 @@ export function CatalogClient() {
                 Yedek Parça <span className="text-[#E50914]">Kataloğu</span>
               </h1>
               <p className="mt-1.5 max-w-2xl text-sm text-zinc-600">
-                Katalogda{" "}
-                <strong className="text-[#101114]">
-                  {excelTotal.toLocaleString("tr-TR")}+ ağır vasıta yedek parça
-                </strong>{" "}
-                kaydı bulunur. Marka, model, ürün kodu veya OEM numarasına göre arayın;
-                WhatsApp üzerinden fiyat ve stok teyidi alın.
+                {excelTotal > 0 ? (
+                  <>
+                    Katalogda{" "}
+                    <strong className="text-[#101114]">
+                      {excelTotal.toLocaleString("tr-TR")}+ ağır vasıta yedek parça
+                    </strong>{" "}
+                    kaydı bulunur.{" "}
+                  </>
+                ) : null}
+                Marka, model, ürün kodu veya OEM numarasına göre arayın; WhatsApp üzerinden fiyat
+                ve stok teyidi alın.
               </p>
             </div>
             <Link

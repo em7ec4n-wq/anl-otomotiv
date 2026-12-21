@@ -537,16 +537,17 @@ function OverviewPanel({
   onImportJson: (file: File) => void;
   onReset: () => void;
 }) {
-  const EXCEL_CATALOG_COUNT = 4202;
-  const [liveTotalCount, setLiveTotalCount] = useState(db.products.length + EXCEL_CATALOG_COUNT);
+  const [liveTotalCount, setLiveTotalCount] = useState(db.products.length);
+  const [liveExcelCount, setLiveExcelCount] = useState(0);
 
   useEffect(() => {
     let active = true;
     fetch("/api/katalog/?limit=1", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: CatalogQueryResponse | null) => {
-        if (active && data && typeof data.total === "number") {
-          setLiveTotalCount(data.total);
+        if (active && data) {
+          if (typeof data.total === "number") setLiveTotalCount(data.total);
+          if (typeof data.excelTotal === "number") setLiveExcelCount(data.excelTotal);
         }
       })
       .catch(() => {});
@@ -559,7 +560,10 @@ function OverviewPanel({
     {
       label: "Toplam Ürün",
       value: liveTotalCount.toLocaleString("tr-TR"),
-      sub: `${db.products.length} özel + ${EXCEL_CATALOG_COUNT.toLocaleString("tr-TR")} Excel`,
+      sub:
+        liveExcelCount > 0
+          ? `${db.products.length} özel + ${liveExcelCount.toLocaleString("tr-TR")} Excel`
+          : "Yayındaki ürün",
       tab: "products" as AdminTab,
     },
     { label: "Araç Markası", value: db.brands.length, sub: "Kayıtlı marka", tab: "brands" as AdminTab },
@@ -603,29 +607,31 @@ function OverviewPanel({
         ))}
       </div>
 
-      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 sm:flex-row sm:items-center">
-        <div className="text-sm text-emerald-950">
-          <strong>Excel Fiyat Listesi Aktif:</strong> <em>Son Hali</em> sayfasındaki{" "}
-          <strong>4.202 ürün</strong> site kataloğunda arama, marka/model ve OEM filtrelemesiyle
-          yayındadır. USD liste fiyatlarını{" "}
-          <button
-            type="button"
-            onClick={() => onNavigate("settings")}
-            className="font-bold underline hover:text-[#E50914]"
+      {liveExcelCount > 0 && (
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 sm:flex-row sm:items-center">
+          <div className="text-sm text-emerald-950">
+            <strong>Excel Fiyat Listesi Aktif:</strong>{" "}
+            <strong>{liveExcelCount.toLocaleString("tr-TR")} ürün</strong> site kataloğunda arama,
+            marka/model ve OEM filtrelemesiyle yayındadır. USD liste fiyatlarını{" "}
+            <button
+              type="button"
+              onClick={() => onNavigate("settings")}
+              className="font-bold underline hover:text-[#E50914]"
+            >
+              Site Ayarları
+            </button>{" "}
+            sekmesinden tek tıkla gizleyebilir veya gösterebilirsiniz.
+          </div>
+          <Link
+            href="/yedek-parcalar/"
+            target="_blank"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#101114] px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800"
           >
-            Site Ayarları
-          </button>{" "}
-          sekmesinden tek tıkla gizleyebilir veya gösterebilirsiniz.
+            Katalogda Gör
+            <ExternalLink className="h-3.5 w-3.5" />
+          </Link>
         </div>
-        <Link
-          href="/yedek-parcalar/"
-          target="_blank"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#101114] px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800"
-        >
-          Katalogda Gör
-          <ExternalLink className="h-3.5 w-3.5" />
-        </Link>
-      </div>
+      )}
 
       <div className="rounded-2xl border border-[#E4E4E7] bg-white p-5 shadow-sm">
         <h2 className="font-display text-lg font-extrabold text-[#101114]">
@@ -718,9 +724,28 @@ function ProductsPanel({
   const [excelBrand, setExcelBrand] = useState("");
   const [excelPage, setExcelPage] = useState(1);
   const [excelItems, setExcelItems] = useState<CatalogProduct[]>([]);
-  const [excelTotal, setExcelTotal] = useState(4202);
+  const [excelTotal, setExcelTotal] = useState(0);
+  const [excelCatalogCount, setExcelCatalogCount] = useState(0);
   const [excelTotalPages, setExcelTotalPages] = useState(1);
   const [excelLoading, setExcelLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/katalog/?limit=1", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: CatalogQueryResponse | null) => {
+        if (active && data && typeof data.excelTotal === "number") {
+          setExcelCatalogCount(data.excelTotal);
+          if (data.excelTotal === 0 && viewMode === "excel") {
+            setViewMode("cms");
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [viewMode]);
 
   useEffect(() => {
     if (viewMode !== "excel") return;
@@ -900,36 +925,42 @@ function ProductsPanel({
         </div>
 
         <span className="text-xs font-semibold text-zinc-500">
-          Toplam {(db.products.length + 4202).toLocaleString("tr-TR")} ürün ({db.products.length} özel + 4.202 Excel)
+          {excelCatalogCount > 0
+            ? `Toplam ${(db.products.length + excelCatalogCount).toLocaleString("tr-TR")} ürün (${db.products.length} özel + ${excelCatalogCount.toLocaleString("tr-TR")} Excel)`
+            : `Toplam ${db.products.length} ürün`}
         </span>
       </div>
 
       {/* Mode Switcher: Özel Ürünler vs Excel Fiyat Listesi */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-[#E4E4E7] bg-white p-1 shadow-sm">
-          <button
-            type="button"
-            onClick={() => setViewMode("cms")}
-            className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
-              viewMode === "cms"
-                ? "bg-[#101114] text-white"
-                : "text-zinc-600 hover:bg-[#F5F5F5] hover:text-[#101114]"
-            }`}
-          >
-            Özel / Panel Ürünleri ({db.products.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("excel")}
-            className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
-              viewMode === "excel"
-                ? "bg-[#E50914] text-white"
-                : "text-zinc-600 hover:bg-[#F5F5F5] hover:text-[#101114]"
-            }`}
-          >
-            Excel Fiyat Listesi (4.202)
-          </button>
-        </div>
+        {excelCatalogCount > 0 ? (
+          <div className="inline-flex rounded-xl border border-[#E4E4E7] bg-white p-1 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setViewMode("cms")}
+              className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+                viewMode === "cms"
+                  ? "bg-[#101114] text-white"
+                  : "text-zinc-600 hover:bg-[#F5F5F5] hover:text-[#101114]"
+              }`}
+            >
+              Özel / Panel Ürünleri ({db.products.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("excel")}
+              className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+                viewMode === "excel"
+                  ? "bg-[#E50914] text-white"
+                  : "text-zinc-600 hover:bg-[#F5F5F5] hover:text-[#101114]"
+              }`}
+            >
+              Excel Fiyat Listesi ({excelCatalogCount.toLocaleString("tr-TR")})
+            </button>
+          </div>
+        ) : (
+          <div />
+        )}
 
         <Link
           href="/yedek-parcalar/"

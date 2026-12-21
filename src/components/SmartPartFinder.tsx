@@ -167,8 +167,8 @@ export function SmartPartFinder() {
                 Hemen Bulun
               </h2>
               <p className="mt-2 text-xs leading-relaxed text-zinc-600 sm:text-sm">
-                4.200+ kayıtlı parça arasında araç markası, model, ürün kodu veya OEM numarası ile
-                saniyeler içinde arama yapın.
+                Araç markası, model, ürün kodu veya OEM numarası ile kayıtlı yedek parçaları
+                saniyeler içinde filtreleyin.
               </p>
             </div>
 
