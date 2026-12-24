@@ -2440,6 +2440,21 @@ function GeneralSettingsPanel({
       </div>
 
       <div className="space-y-2 pt-1">
+        <label className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm font-semibold text-amber-950">
+          <input
+            type="checkbox"
+            checked={Boolean(form.maintenanceMode)}
+            onChange={(e) => setForm({ ...form, maintenanceMode: e.target.checked })}
+            className="mt-0.5 h-4 w-4 accent-[#E50914]"
+          />
+          <span>
+            Siteyi beklemeye al (&ldquo;Bu Site Yakında Kullanıma Açılacaktır&rdquo; ekranını göster)
+            <span className="mt-0.5 block text-xs font-normal text-amber-800">
+              İşaretliyken ziyaretçiler yalnızca yakında açılacak ekranını görür. Yönetim paneli
+              (/admin) çalışmaya devam eder.
+            </span>
+          </span>
+        </label>
         <label className="flex items-center gap-2 text-sm font-medium text-zinc-700">
           <input
             type="checkbox"

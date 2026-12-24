@@ -495,5 +495,6 @@ export const DEFAULT_DATABASE: SiteDatabase = {
     showPricesWhenAvailable: true,
     showStockWhenAvailable: true,
     splashAnimationEnabled: true,
+    maintenanceMode: true,
   },
 };

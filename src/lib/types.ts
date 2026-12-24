@@ -117,6 +117,7 @@ export interface SiteGeneralSettings {
   showPricesWhenAvailable: boolean;
   showStockWhenAvailable: boolean;
   splashAnimationEnabled: boolean;
+  maintenanceMode?: boolean;
 }
 
 export interface SiteDatabase {

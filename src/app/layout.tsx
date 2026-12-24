@@ -6,6 +6,7 @@ import { SplashLoader } from "@/components/SplashLoader";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
+import { ComingSoonGate } from "@/components/ComingSoonGate";
 import { getServerSiteDatabase } from "@/lib/server-store";
 
 export const dynamic = "force-dynamic";
@@ -96,11 +97,13 @@ export default async function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
         />
         <SiteDataProvider initialData={initialDb}>
-          <SplashLoader />
-          <Header />
-          <main className="min-h-[60vh]">{children}</main>
-          <Footer />
-          <FloatingWhatsApp />
+          <ComingSoonGate>
+            <SplashLoader />
+            <Header />
+            <main className="min-h-[60vh]">{children}</main>
+            <Footer />
+            <FloatingWhatsApp />
+          </ComingSoonGate>
         </SiteDataProvider>
       </body>
     </html>
